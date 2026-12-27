@@ -177,24 +177,26 @@ pub trait Target: Send + Sync {
     /// The target kind comes from the job's `target` block (the app writes it from the
     /// connection), so no `--target` flag is passed. The caller sets the working directory.
     fn command(&self, mode: Mode, job_path: &Path) -> Result<CommandSpec, String>;
-    /// `snek-tune cancel <run-id> --json`, with the same program and environment as a run.
-    fn cancel_command(&self, run_id: &str) -> Result<CommandSpec, String> {
-        let mut spec = self.command(Mode::Validate, Path::new(""))?;
-        spec.args = vec!["cancel".into(), run_id.into(), "--json".into()];
-        Ok(spec)
-    }
     fn launch(&self, mode: Mode, job_path: &Path, sink: Sink) -> Result<RunHandle, String> {
         runner::spawn(&self.command(mode, job_path)?, sink)
     }
 }
 
-fn base_command(cli: &Path, mode: Mode, job_path: &Path) -> CommandSpec {
+/// `snek-tune <args...>` with the app marker in the environment. Registry commands (`status`,
+/// `logs`, `cancel`) and `merge`/`push` run on this machine whatever the run's target is: the
+/// run registry is local in the contract.
+pub fn cli_command(cli: &Path, args: &[&str]) -> CommandSpec {
     CommandSpec {
         program: cli.to_path_buf(),
-        args: vec![mode.as_str().to_string(), job_path.display().to_string(), "--json".into()],
+        args: args.iter().map(|s| s.to_string()).collect(),
         env: vec![("SNEK_STUDIO".into(), "1".into())],
         cwd: None,
     }
+}
+
+fn base_command(cli: &Path, mode: Mode, job_path: &Path) -> CommandSpec {
+    let job = job_path.display().to_string();
+    cli_command(cli, &[mode.as_str(), &job, "--json"])
 }
 
 pub struct LocalTarget {
@@ -239,6 +241,13 @@ pub struct SshConfig {
     pub port: u16,
     pub user: String,
     pub identity_file: String,
+    pub workdir: String,
+    pub python: String,
+}
+
+/// Quotes a word for a POSIX shell.
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 impl SshConfig {
@@ -249,7 +258,34 @@ impl SshConfig {
             Some(Value::String(s)) => s.trim().parse().unwrap_or(22),
             _ => 22,
         };
-        SshConfig { host: s("host"), port, user: s("user"), identity_file: s("identity_file") }
+        SshConfig {
+            host: s("host"),
+            port,
+            user: s("user"),
+            identity_file: s("identity_file"),
+            workdir: s("workdir"),
+            python: s("python"),
+        }
+    }
+
+    /// Remote shell command that reports the suite version, or `snek-tune-missing`, and
+    /// `workdir-missing` when the configured workdir does not exist.
+    pub fn probe_command(&self) -> String {
+        let suite = if self.python.is_empty() {
+            "snek-tune --version 2>/dev/null || echo snek-tune-missing".to_string()
+        } else {
+            format!("{} -m snek_tune --version 2>/dev/null || echo snek-tune-missing", sh_quote(&self.python))
+        };
+        if self.workdir.is_empty() {
+            suite
+        } else {
+            // `~` must stay unquoted to expand on the remote side.
+            let wd = match self.workdir.strip_prefix("~/") {
+                Some(rest) => format!("~/{}", sh_quote(rest)),
+                None => sh_quote(&self.workdir),
+            };
+            format!("{suite}; test -d {wd} || echo workdir-missing")
+        }
     }
 
     /// `ssh` arguments for a non-interactive check: never prompts, fails fast.
@@ -296,7 +332,7 @@ impl Target for SshTarget {
         }
         let mut h = Health::new(HealthState::Ok, "");
         h.details.push(format!("TCP {}:{} reachable", c.host, c.port));
-        let args = c.ssh_args("command -v snek-tune || echo snek-tune-missing");
+        let args = c.ssh_args(&c.probe_command());
         match run_with_timeout(Command::new("ssh").args(&args), Duration::from_secs(15), None) {
             Err(e) => {
                 h.state = HealthState::Error;
@@ -309,12 +345,24 @@ impl Target for SshTarget {
             }
             Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let mut problems = Vec::new();
                 if text.contains("snek-tune-missing") {
-                    h.state = HealthState::Warning;
-                    h.message = "SSH login works; snek-tune is not on the remote PATH yet.".into();
-                } else {
+                    problems.push(if c.python.is_empty() {
+                        "snek-tune is not on the remote PATH yet".to_string()
+                    } else {
+                        format!("`{} -m snek_tune` does not run on the host", c.python)
+                    });
+                } else if let Some(v) = text.lines().find(|l| l.contains("snek-tune")) {
+                    h.details.push(format!("remote {}", v.trim()));
+                }
+                if text.contains("workdir-missing") {
+                    problems.push(format!("workdir `{}` does not exist (snek-tune can create it)", c.workdir));
+                }
+                if problems.is_empty() {
                     h.message = "SSH login works.".into();
-                    h.details.push(format!("remote snek-tune: {text}"));
+                } else {
+                    h.state = HealthState::Warning;
+                    h.message = format!("SSH login works; {}.", problems.join("; "));
                 }
             }
         }
@@ -503,7 +551,7 @@ mod tests {
         let spec = t.command(Mode::Run, Path::new("/jobs/a.yaml")).unwrap();
         assert_eq!(spec.args, ["run", "/jobs/a.yaml", "--json"]);
         assert_eq!(spec.cwd, None);
-        assert_eq!(t.cancel_command("r1").unwrap().args, ["cancel", "r1", "--json"]);
+        assert_eq!(cli_command(Path::new("/bin/snek-tune"), &["cancel", "r1", "--json"]).args, ["cancel", "r1", "--json"]);
     }
 
     #[test]
@@ -516,8 +564,6 @@ mod tests {
         let spec = t.command(Mode::Run, Path::new("/j.yaml")).unwrap();
         assert_eq!(spec.args, ["run", "/j.yaml", "--json"]);
         assert!(spec.env.contains(&("RUNPOD_API_KEY".into(), "rp_secret".into())));
-        let cancel = t.cancel_command("r9").unwrap();
-        assert!(cancel.env.contains(&("RUNPOD_API_KEY".into(), "rp_secret".into())));
         assert!(!spec.args.iter().any(|a| a.contains("rp_secret")));
     }
 
@@ -540,6 +586,12 @@ mod tests {
         let a = c.ssh_args("true");
         assert!(a.contains(&"BatchMode=yes".to_string()));
         assert_eq!(&a[a.len() - 2..], ["me@gpu.lan", "true"]);
+        assert_eq!(c.probe_command(), "snek-tune --version 2>/dev/null || echo snek-tune-missing");
+        let c = SshConfig::from_value(&json!({"host": "h", "python": "/opt/py env/bin/python", "workdir": "~/snek's"}));
+        assert_eq!(
+            c.probe_command(),
+            r"'/opt/py env/bin/python' -m snek_tune --version 2>/dev/null || echo snek-tune-missing; test -d ~/'snek'\''s' || echo workdir-missing"
+        );
         let t = SshTarget { cli: "snek-tune".into(), config: SshConfig::from_value(&json!({})) };
         assert_eq!(t.config.port, 22);
         assert_eq!(t.health().state, HealthState::NotConfigured);

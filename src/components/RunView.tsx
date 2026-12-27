@@ -2,19 +2,35 @@
 
 // One run: status, plan or validation result, live charts, evals, artifacts and the log.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { bytes, duration } from "../lib/api";
-import { METRICS, type LogLine, type RunState } from "../lib/runState";
+import { currentStep, METRICS, type LogLine, type RunState } from "../lib/runState";
 import { LossChart } from "./LossChart";
 
 interface Props {
   state: RunState;
   title?: string;
   onCancel?: () => void;
+  /** Extra buttons in the header. */
+  actions?: ReactNode;
 }
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, notImplemented }: { status: string; notImplemented?: boolean }) {
+  if (notImplemented) return <span className="badge badge-not-implemented">not available yet</span>;
   return <span className={`badge badge-${status}`}>{status}</span>;
+}
+
+function Progress({ state }: { state: RunState }) {
+  const step = currentStep(state);
+  if (step === null) return null;
+  const total = state.totalSteps;
+  return (
+    <span className="progress muted">
+      step {step.toLocaleString()}
+      {total !== null && ` / ${total.toLocaleString()}`}
+      {total !== null && state.status === "running" && <progress aria-label="Training progress" value={Math.min(step, total)} max={total} />}
+    </span>
+  );
 }
 
 function PlanCard({ plan }: { plan: NonNullable<RunState["plan"]> }) {
@@ -56,6 +72,18 @@ function PlanCard({ plan }: { plan: NonNullable<RunState["plan"]> }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** Exit code 3: nothing went wrong and nothing was started. */
+function NotImplemented({ state }: { state: RunState }) {
+  const reason = state.logs.filter((l) => l.level === "error").at(-1)?.text;
+  return (
+    <div className="alert alert-warning" role="status">
+      <b>This version of snek-tune does not support this yet (exit code 3).</b> Nothing was started.
+      Update snek-tune and try again.
+      {reason && <div className="small muted">snek-tune: {reason}</div>}
+    </div>
   );
 }
 
@@ -108,7 +136,7 @@ export function LogView({ lines }: { lines: LogLine[] }) {
   );
 }
 
-export function RunView({ state, title, onCancel }: Props) {
+export function RunView({ state, title, onCancel, actions }: Props) {
   const loss = state.metrics[METRICS.trainLoss] ?? [];
   const evalLoss = state.metrics[METRICS.evalLoss] ?? [];
   const lr = state.metrics[METRICS.lr] ?? [];
@@ -119,7 +147,8 @@ export function RunView({ state, title, onCancel }: Props) {
     <div className="run-view">
       <div className="run-head">
         <h2>{title ?? state.name ?? "Run"}</h2>
-        <StatusBadge status={state.status} />
+        <StatusBadge status={state.status} notImplemented={state.notImplemented} />
+        <Progress state={state} />
         {state.stage && <span className="muted">stage: {state.stage}</span>}
         {state.device && <span className="muted">device: {state.device}</span>}
         {state.cliRunId && <code className="small">{state.cliRunId}</code>}
@@ -130,8 +159,13 @@ export function RunView({ state, title, onCancel }: Props) {
             Cancel
           </button>
         )}
+        {actions}
       </div>
-      {state.error && <div className="alert alert-error">{state.error}</div>}
+      {state.notImplemented ? (
+        <NotImplemented state={state} />
+      ) : (
+        state.error && <div className={`alert alert-${state.status === "lost" ? "warning" : "error"}`}>{state.error}</div>
+      )}
       {state.validation && !state.validation.ok && (
         <section className="card">
           <h3>Validation failed</h3>

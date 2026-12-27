@@ -19,8 +19,17 @@ export type RunnerItem =
   | { kind: "invalid"; line: string; error: string }
   | {
       kind: "exit";
-      exit: { code: number | null; cancelled: boolean; status: Exclude<RunStatus, "running" | "lost">; error: string | null };
-    };
+      exit: {
+        code: number | null;
+        cancelled: boolean;
+        status: Exclude<RunStatus, "running">;
+        error: string | null;
+        /** Exit code 3: snek-tune does not have this command or target yet. */
+        not_implemented?: boolean;
+      };
+    }
+  /** The session is replayed from its start (reattach); what is shown is dropped. */
+  | { kind: "reset" };
 
 export interface RunnerPayload {
   session: string;
@@ -71,6 +80,8 @@ export interface RunState {
   validation: { ok: boolean; errors: { path: string; message: string }[] } | null;
   error: string | null;
   exitCode: number | null;
+  notImplemented: boolean;
+  totalSteps: number | null;
   lastSeq: number;
 }
 
@@ -93,6 +104,8 @@ export function emptyRun(): RunState {
     validation: null,
     error: null,
     exitCode: null,
+    notImplemented: false,
+    totalSteps: null,
     lastSeq: -1,
   };
 }
@@ -115,6 +128,7 @@ function applyEvent(s: RunState, seq: number, e: SuiteEvent) {
       break;
     case "stage":
       s.stage = str(e.name);
+      s.totalSteps = num(e.total_steps) ?? s.totalSteps;
       pushLog(s, { seq, level: "event", text: `stage: ${s.stage}` });
       break;
     case "log": {
@@ -173,6 +187,7 @@ function applyEvent(s: RunState, seq: number, e: SuiteEvent) {
       break;
     }
     case "status":
+      s.totalSteps = num(e.total_steps) ?? s.totalSteps;
       pushLog(s, { seq, level: "event", text: `status: ${str(e.status)}` });
       break;
     default:
@@ -183,6 +198,7 @@ function applyEvent(s: RunState, seq: number, e: SuiteEvent) {
 
 /** Applies one runner item. Returns a new state object; items at or before `lastSeq` are skipped. */
 export function applyItem(prev: RunState, seq: number, item: RunnerItem): RunState {
+  if (item.kind === "reset") return emptyRun();
   if (seq <= prev.lastSeq) return prev;
   const s: RunState = { ...prev, lastSeq: seq };
   switch (item.kind) {
@@ -198,6 +214,7 @@ export function applyItem(prev: RunState, seq: number, item: RunnerItem): RunSta
     case "exit":
       s.status = item.exit.status;
       s.exitCode = item.exit.code;
+      s.notImplemented = item.exit.not_implemented === true;
       if (item.exit.error) s.error = item.exit.error;
       break;
   }
@@ -207,6 +224,11 @@ export function applyItem(prev: RunState, seq: number, item: RunnerItem): RunSta
 /** Replays stored items (from the run history) into a state. */
 export function replay(items: RunnerItem[]): RunState {
   return items.reduce((s, it, i) => applyItem(s, i, it), emptyRun());
+}
+
+/** The step of the newest training loss. */
+export function currentStep(s: RunState): number | null {
+  return s.metrics[METRICS.trainLoss]?.at(-1)?.step ?? null;
 }
 
 /** Metric names the contract fixes, in display order. */

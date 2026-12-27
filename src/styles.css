@@ -87,6 +87,10 @@ main { flex: 1; min-width: 0; padding: 22px 26px 40px; }
 .badge-running { color: var(--c3); border-color: var(--c3); }
 .badge-succeeded, .health-ok { color: var(--accent); border-color: var(--accent); }
 .badge-failed, .badge-lost, .health-error { color: var(--danger); border-color: var(--danger); }
+.badge-not-implemented { border-style: dashed; }
+.progress { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.progress progress { width: 140px; accent-color: var(--accent); }
+th.n, td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .badge-cancelled, .health-warning { color: var(--warn); border-color: var(--warn); }
 .health-not_configured { color: var(--muted); border-style: dashed; }
 

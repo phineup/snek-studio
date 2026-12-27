@@ -48,7 +48,7 @@ function MainWindow() {
         <div hidden={page !== "builder"}>
           <JobBuilderPage connections={connections} sessions={sessions} track={track} />
         </div>
-        {page === "runs" && <RunsPage connections={connections} sessions={sessions} />}
+        {page === "runs" && <RunsPage connections={connections} sessions={sessions} track={track} />}
         {page === "settings" && <SettingsPage />}
       </main>
     </div>

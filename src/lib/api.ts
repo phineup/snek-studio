@@ -4,7 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { RunnerItem, RunnerPayload } from "./runState";
+import type { RunnerItem, RunnerPayload, SuiteEvent } from "./runState";
 
 export type Kind = "local" | "ssh" | "modal" | "runpod";
 export type HealthState = "ok" | "warning" | "error" | "not_configured";
@@ -59,9 +59,25 @@ export interface ConnectionInput {
   clear_secrets?: string[];
 }
 
+/** See `Summary` in src-tauri/src/sessions.rs; null for sessions of older versions. */
+export interface RunSummary {
+  target?: string | null;
+  device?: string | null;
+  run_dir?: string | null;
+  stage?: string | null;
+  step?: number | null;
+  total_steps?: number | null;
+  train_loss?: number | null;
+  eval_loss?: number | null;
+  best_eval_loss?: number | null;
+  exit_code?: number | null;
+  not_implemented?: boolean;
+}
+
 export interface RunRecord {
   id: string;
-  mode: "validate" | "plan" | "run";
+  /** `attach` is a training run that was started outside the app. */
+  mode: "validate" | "plan" | "run" | "attach" | "merge" | "push";
   job_name: string;
   connection_id: string | null;
   job_yaml: string;
@@ -70,6 +86,23 @@ export interface RunRecord {
   error: string | null;
   started_at: number;
   finished_at: number | null;
+  /** The training run a merge or push belongs to. */
+  parent_id: string | null;
+  summary: RunSummary | null;
+}
+
+export const isTraining = (r: RunRecord) => r.mode === "run" || r.mode === "attach";
+
+export interface RegistryRun {
+  status: SuiteEvent;
+  session: string | null;
+}
+
+export interface MergeInput {
+  session: string;
+  adapter: string;
+  out?: string;
+  base?: string;
 }
 
 export interface Settings {
@@ -103,6 +136,11 @@ export const api = {
   runs: (limit?: number) => invoke<RunRecord[]>("list_runs", { limit }),
   runItems: (session: string) => invoke<RunnerItem[]>("run_items", { session }),
   activeRuns: () => invoke<string[]>("active_runs"),
+  reattach: (session: string) => invoke<void>("reattach_run", { session }),
+  registry: () => invoke<RegistryRun[]>("registry_runs"),
+  attach: (runId: string) => invoke<string>("attach_run", { runId }),
+  merge: (input: MergeInput) => invoke<string>("merge_adapter", { input }),
+  deleteRun: (session: string) => invoke<void>("delete_run", { session }),
   onRunner: (fn: (p: RunnerPayload) => void): Promise<UnlistenFn> => listen<RunnerPayload>("runner", (e) => fn(e.payload)),
 };
 

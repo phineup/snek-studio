@@ -1,23 +1,27 @@
 // Copyright (c) 2026 Phineup. All rights reserved. Proprietary; see LICENSE.
 
-//! App core without Tauri types, so it can be unit tested: connections, health checks, job
-//! launches and run bookkeeping.
+//! App core without Tauri types, so it can be unit tested: settings, connections and health
+//! checks. Launching and following `snek-tune` is in [`crate::sessions`].
 
-use crate::runner::{self, RunHandle, RunnerItem, Sink};
-use std::time::Duration;
+use crate::runner::RunnerItem;
 use crate::secrets::{account, SecretStore};
+use crate::sessions::Active;
 use crate::store::{now_ms, ConnectionRecord, RunRecord, Store};
-use crate::target::{self, Health, Kind, Mode};
+use crate::target::{self, Health, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const SETTING_CLI: &str = "snek_tune_path";
 /// Working directory for `snek-tune`; relative job paths (data, output, runs) resolve against it.
 pub const SETTING_WORKDIR: &str = "workdir";
+/// Whether a Hugging Face token is in the keychain (the token itself is never in SQLite). Kept so
+/// that showing the settings does not open the keychain.
+pub const SETTING_HF_TOKEN: &str = "hf_token_set";
+const HF_ACCOUNT: &str = "huggingface:token";
 /// Time a run gets to stop after `snek-tune cancel` before it is signalled.
 pub const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -36,14 +40,6 @@ pub struct ConnectionInput {
     pub clear_secrets: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct StartInput {
-    pub mode: Mode,
-    pub yaml: String,
-    pub job_name: String,
-    pub connection_id: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct RunnerPayload {
     pub session: String,
@@ -59,23 +55,28 @@ pub struct Core {
     pub data_dir: PathBuf,
     /// Extra environment for every `snek-tune` call (tests and the fake suite use it).
     pub extra_env: Mutex<Vec<(String, String)>>,
-    runs: Mutex<HashMap<String, Arc<RunHandle>>>,
-    counter: AtomicU64,
+    pub(crate) runs: Mutex<HashMap<String, Arc<Active>>>,
+    /// Runs that were active when the app last closed, until they are reattached.
+    pub(crate) pending: Mutex<Vec<RunRecord>>,
+    pub(crate) shutting_down: AtomicBool,
+    pub(crate) counter: AtomicU64,
 }
 
-fn new_id(prefix: &str, counter: &AtomicU64) -> String {
+pub(crate) fn new_id(prefix: &str, counter: &AtomicU64) -> String {
     format!("{prefix}-{}-{}", now_ms(), counter.fetch_add(1, Ordering::SeqCst))
 }
 
 impl Core {
     pub fn new(store: Store, secrets: Box<dyn SecretStore>, data_dir: PathBuf) -> Self {
-        let _ = store.mark_stale_runs();
+        let pending = store.mark_stale_runs().unwrap_or_default();
         Core {
             store: Mutex::new(store),
             secrets,
             data_dir,
             extra_env: Mutex::new(Vec::new()),
             runs: Mutex::new(HashMap::new()),
+            pending: Mutex::new(pending),
+            shutting_down: AtomicBool::new(false),
             counter: AtomicU64::new(0),
         }
     }
@@ -103,6 +104,29 @@ impl Core {
             return Err(format!("`{p}` is not a directory"));
         }
         self.store.lock().unwrap().set_setting(SETTING_WORKDIR, p)
+    }
+
+    /// Stores the Hugging Face token in the keychain; an empty value deletes it.
+    pub fn set_hf_token(&self, token: &str) -> Result<(), String> {
+        let token = token.trim();
+        if token.is_empty() {
+            self.secrets.delete(HF_ACCOUNT)?;
+        } else {
+            self.secrets.set(HF_ACCOUNT, token)?;
+        }
+        self.store.lock().unwrap().set_setting(SETTING_HF_TOKEN, if token.is_empty() { "" } else { "1" })
+    }
+
+    pub fn hf_token_set(&self) -> bool {
+        self.store.lock().unwrap().get_setting(SETTING_HF_TOKEN).ok().flatten().is_some_and(|v| v == "1")
+    }
+
+    /// `HF_TOKEN` for snek-tune (gated bases, pushes), when one is stored.
+    pub(crate) fn hf_env(&self) -> Result<Option<(String, String)>, String> {
+        if !self.hf_token_set() {
+            return Ok(None);
+        }
+        Ok(self.secrets.get(HF_ACCOUNT)?.map(|t| ("HF_TOKEN".into(), t)))
     }
 
     pub fn save_connection(&self, input: ConnectionInput) -> Result<ConnectionRecord, String> {
@@ -178,7 +202,7 @@ impl Core {
         Ok(())
     }
 
-    fn connection(&self, id: Option<&str>) -> Result<Option<ConnectionRecord>, String> {
+    pub(crate) fn connection(&self, id: Option<&str>) -> Result<Option<ConnectionRecord>, String> {
         match id.filter(|s| !s.is_empty() && *s != "local") {
             None => Ok(None),
             Some(id) => self
@@ -196,124 +220,6 @@ impl Core {
         let conn = self.connection(id)?;
         let t = target::for_connection(conn.as_ref(), self.cli(), self.data_dir.clone(), self.secrets.as_ref())?;
         Ok(t.health())
-    }
-
-    /// Writes the job file, starts `snek-tune <mode> <job> --json` and returns the session id.
-    pub fn start(self: &Arc<Self>, input: StartInput, emit: Emit) -> Result<String, String> {
-        let conn = self.connection(input.connection_id.as_deref())?;
-        let session = new_id("s", &self.counter);
-        let jobs = self.data_dir.join("jobs");
-        std::fs::create_dir_all(&jobs).map_err(|e| format!("cannot create {}: {e}", jobs.display()))?;
-        let job_path = jobs.join(format!("{session}.yaml"));
-        std::fs::write(&job_path, &input.yaml).map_err(|e| format!("cannot write job file: {e}"))?;
-
-        let name = if input.job_name.trim().is_empty() { "unnamed".to_string() } else { input.job_name.trim().to_string() };
-        self.store.lock().unwrap().insert_run(&RunRecord {
-            id: session.clone(),
-            mode: input.mode.as_str().into(),
-            job_name: name,
-            connection_id: conn.as_ref().map(|c| c.id.clone()),
-            job_yaml: input.yaml.clone(),
-            cli_run_id: None,
-            status: "running".into(),
-            error: None,
-            started_at: now_ms(),
-            finished_at: None,
-        })?;
-
-        let seq = Arc::new(AtomicU64::new(0));
-        let core = Arc::clone(self);
-        let sess = session.clone();
-        let sink: Sink = Arc::new(move |item: RunnerItem| {
-            let n = seq.fetch_add(1, Ordering::SeqCst);
-            {
-                let store = core.store.lock().unwrap();
-                if let Ok(v) = serde_json::to_value(&item) {
-                    let _ = store.add_item(&sess, n, &v);
-                }
-                match &item {
-                    RunnerItem::Event { event } => {
-                        if let Some(id) = &event.run_id {
-                            let _ = store.set_cli_run_id(&sess, id);
-                        }
-                    }
-                    RunnerItem::Exit { exit } => {
-                        let _ = store.finish_run(&sess, exit.status.as_str(), exit.error.as_deref());
-                    }
-                    _ => {}
-                }
-            }
-            if matches!(item, RunnerItem::Exit { .. }) {
-                core.runs.lock().unwrap().remove(&sess);
-            }
-            emit(RunnerPayload { session: sess.clone(), seq: n, item });
-        });
-
-        // Hold the map lock across launch so a very fast Exit cannot remove the entry before
-        // it is inserted.
-        let workdir = self.workdir();
-        let mut runs = self.runs.lock().unwrap();
-        let launched = target::for_connection(conn.as_ref(), self.cli(), self.data_dir.clone(), self.secrets.as_ref())
-            .and_then(|t| t.command(input.mode, &job_path))
-            .and_then(|mut spec| {
-                spec.cwd = Some(workdir);
-                spec.env.extend(self.extra_env.lock().unwrap().iter().cloned());
-                runner::spawn(&spec, sink)
-            });
-        match launched {
-            Ok(h) => {
-                runs.insert(session.clone(), Arc::new(h));
-                Ok(session)
-            }
-            Err(e) => {
-                drop(runs);
-                let _ = self.store.lock().unwrap().finish_run(&session, "failed", Some(&e));
-                Err(e)
-            }
-        }
-    }
-
-    /// Cancels a run the way the suite expects: `snek-tune cancel <run-id>` first (the run
-    /// stops after its current step and reports `cancelled`), a signal only if that does not
-    /// end it within [`CANCEL_GRACE`]. Validate/plan calls are signalled right away.
-    pub fn cancel(&self, session: &str) -> Result<(), String> {
-        let h = self
-            .runs
-            .lock()
-            .unwrap()
-            .get(session)
-            .cloned()
-            .ok_or_else(|| format!("run `{session}` is not active"))?;
-        let rec = self.store.lock().unwrap().get_run(session)?;
-        let graceful = match rec {
-            Some(r) if r.mode == "run" && r.cli_run_id.is_some() => {
-                let conn = self.connection(r.connection_id.as_deref()).ok().flatten();
-                target::for_connection(conn.as_ref(), self.cli(), self.data_dir.clone(), self.secrets.as_ref())
-                    .and_then(|t| t.cancel_command(r.cli_run_id.as_deref().unwrap_or_default()))
-                    .ok()
-                    .map(|mut spec| {
-                        spec.cwd = Some(self.workdir());
-                        spec.env.extend(self.extra_env.lock().unwrap().iter().cloned());
-                        spec
-                    })
-            }
-            _ => None,
-        };
-        let grace = if graceful.is_some() { CANCEL_GRACE } else { Duration::ZERO };
-        h.cancel_with(graceful, grace);
-        Ok(())
-    }
-
-    pub fn active_sessions(&self) -> Vec<String> {
-        self.runs.lock().unwrap().keys().cloned().collect()
-    }
-
-    /// Blocks until the run ends (tests and shutdown).
-    pub fn wait(&self, session: &str) {
-        let h = self.runs.lock().unwrap().get(session).cloned();
-        if let Some(h) = h {
-            h.wait();
-        }
     }
 }
 
@@ -366,133 +272,25 @@ mod tests {
         assert!(c.store.lock().unwrap().list_connections().unwrap().is_empty());
     }
 
-    fn fake() -> String {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/fake-snek-tune").display().to_string()
-    }
-
-    fn collect() -> (Emit, Arc<Mutex<Vec<RunnerPayload>>>) {
-        let got = Arc::new(Mutex::new(Vec::new()));
-        let g2 = Arc::clone(&got);
-        (Arc::new(move |p| g2.lock().unwrap().push(p)), got)
-    }
-
-    #[cfg(unix)]
     #[test]
-    fn start_records_run_and_items() {
-        let (c, dir) = core();
-        *c.extra_env.lock().unwrap() = vec![("FAKE_SNEK_TUNE_DELAY".into(), "0".into())];
-        c.set_cli(&fake()).unwrap();
-        for (mode, cli_run_id) in [(Mode::Plan, false), (Mode::Run, true)] {
-            let (emit, got) = collect();
-            let s = c
-                .start(StartInput { mode, yaml: "name: t\n".into(), job_name: "t".into(), connection_id: None }, emit)
-                .unwrap();
-            c.wait(&s);
-            let got = got.lock().unwrap();
-            assert!(matches!(got.last().unwrap().item, RunnerItem::Exit { .. }));
-            assert!(got.iter().enumerate().all(|(i, p)| p.seq == i as u64 && p.session == s));
-            let store = c.store.lock().unwrap();
-            let run = store.get_run(&s).unwrap().unwrap();
-            assert_eq!(run.status, "succeeded");
-            assert_eq!(run.cli_run_id.is_some(), cli_run_id, "plan results carry run_id null");
-            assert_eq!(store.run_items(&s).unwrap().len(), got.len());
-            assert!(dir.path().join("jobs").join(format!("{s}.yaml")).exists());
-            drop(store);
-            assert!(c.active_sessions().is_empty());
-            assert!(c.cancel(&s).is_err());
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cancel_goes_through_snek_tune_cancel() {
-        let (c, dir) = core();
-        c.set_cli(&fake()).unwrap();
-        c.set_workdir(dir.path().to_str().unwrap()).unwrap();
-        assert!(c.set_workdir("/nonexistent/dir").is_err());
-        // The fake reads its delay and state dir from the environment of both calls.
-        *c.extra_env.lock().unwrap() = vec![
-            ("FAKE_SNEK_TUNE_STATE".into(), dir.path().display().to_string()),
-            ("FAKE_SNEK_TUNE_DELAY".into(), "0.1".into()),
-        ];
-        let (emit, got) = collect();
-        let s = c
-            .start(StartInput { mode: Mode::Run, yaml: "name: t\n".into(), job_name: "t".into(), connection_id: None }, emit)
-            .unwrap();
-        // Wait until the CLI run id is known, then cancel.
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while c.store.lock().unwrap().get_run(&s).unwrap().unwrap().cli_run_id.is_none() {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        c.cancel(&s).unwrap();
-        c.wait(&s);
-        let run = c.store.lock().unwrap().get_run(&s).unwrap().unwrap();
-        assert_eq!(run.status, "cancelled");
-        let got = got.lock().unwrap();
-        match &got.last().unwrap().item {
-            RunnerItem::Exit { exit } => assert_eq!(exit.code, Some(4), "stopped via the cancel marker"),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    /// Runs the real suite when `SNEK_TUNE_REAL` names its binary, e.g.
-    /// `SNEK_TUNE_REAL=../../snek-tune/.venv/bin/snek-tune cargo test real_snek_tune -- --nocapture`.
-    /// Skipped (passes) otherwise. Uses `params` so `plan` needs no network.
-    #[test]
-    fn real_snek_tune_validate_and_plan() {
-        let Ok(bin) = std::env::var("SNEK_TUNE_REAL") else {
-            eprintln!("SNEK_TUNE_REAL not set; skipping");
-            return;
-        };
-        let (c, dir) = core();
-        c.set_cli(&bin).unwrap();
-        c.set_workdir(dir.path().to_str().unwrap()).unwrap();
-        std::fs::create_dir_all(dir.path().join("data")).unwrap();
-        std::fs::write(
-            dir.path().join("data/train.jsonl"),
-            "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"hello\"}]}\n",
-        )
-        .unwrap();
-        *c.extra_env.lock().unwrap() = vec![("HF_HUB_OFFLINE".into(), "1".into())];
-        let yaml = "schema_version: 1\nname: studio-it\n\
-            base: {source: hf, id: Qwen/Qwen2.5-Coder-1.5B-Instruct, params: 1540000000}\n\
-            method: {kind: lora, rank: 16}\ndata: {train: [{path: data/train.jsonl}]}\n\
-            train: {max_steps: 10, seq_len: 512}\ntarget: {kind: local}\n";
-        for (mode, ty) in [(Mode::Validate, "validation"), (Mode::Plan, "plan")] {
-            let (emit, got) = collect();
-            let s = c.start(StartInput { mode, yaml: yaml.into(), job_name: "studio-it".into(), connection_id: None }, emit).unwrap();
-            c.wait(&s);
-            let got = got.lock().unwrap();
-            let event = got.iter().find_map(|p| match &p.item {
-                RunnerItem::Event { event } => serde_json::to_value(event).ok().filter(|v| v["type"] == ty),
-                _ => None,
-            });
-            let event = event.unwrap_or_else(|| panic!("no {ty} event in {got:?}"));
-            assert!(event["run_id"].is_null());
-            if ty == "validation" {
-                assert_eq!(event["ok"], true, "{event}");
-            } else {
-                assert!(event["memory"].is_object(), "{event}");
-            }
-            match &got.last().unwrap().item {
-                RunnerItem::Exit { exit } => assert_eq!(exit.code, Some(0), "{got:?}"),
-                other => panic!("{other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn start_with_missing_cli_fails_cleanly() {
+    fn hf_token_is_kept_in_the_keychain() {
         let (c, _d) = core();
-        c.set_cli("/nonexistent/snek-tune").unwrap();
-        let emit: Emit = Arc::new(|_| {});
-        let err = c
-            .start(StartInput { mode: Mode::Run, yaml: "x".into(), job_name: "".into(), connection_id: None }, emit)
-            .unwrap_err();
-        assert!(err.contains("cannot start"));
-        let runs = c.store.lock().unwrap().list_runs(5).unwrap();
-        assert_eq!(runs[0].status, "failed");
-        assert_eq!(runs[0].job_name, "unnamed");
+        assert_eq!(c.hf_env().unwrap(), None);
+        c.set_hf_token(" hf_x ").unwrap();
+        assert!(c.hf_token_set());
+        assert_eq!(c.hf_env().unwrap(), Some(("HF_TOKEN".into(), "hf_x".into())));
+        assert_eq!(c.store.lock().unwrap().get_setting(SETTING_HF_TOKEN).unwrap().as_deref(), Some("1"));
+        c.set_hf_token("").unwrap();
+        assert!(!c.hf_token_set());
+        assert_eq!(c.secrets.get(HF_ACCOUNT).unwrap(), None);
+    }
+
+    #[test]
+    fn workdir_must_exist() {
+        let (c, dir) = core();
+        assert_eq!(c.workdir(), dir.path());
+        assert!(c.set_workdir("/nonexistent/dir").is_err());
+        c.set_workdir("/").unwrap();
+        assert_eq!(c.workdir(), PathBuf::from("/"));
     }
 }

@@ -2,19 +2,28 @@
 # Copyright (c) 2026 Phineup. All rights reserved. Proprietary; see LICENSE.
 #
 # Fake snek-tune for development and tests. It does no training: it replays
-# fixtures/events/*.jsonl as JSON-lines events on stdout (contract: snek-tune
-# schema_version 1), one line every FAKE_SNEK_TUNE_DELAY seconds (default 0.05).
+# fixtures/events/*.jsonl as JSON-lines events (contract: snek-tune schema_version 1),
+# one line every FAKE_SNEK_TUNE_DELAY seconds (default 0.05), and keeps a run registry
+# like the real tool: <runs-dir>/<run-id>/{job.yaml,events.jsonl,status.json,cancel,adapter/}.
 #
 #   fake-snek-tune --version
 #   fake-snek-tune validate|plan <job.yaml> [--target <kind>] [--json]
-#   fake-snek-tune run <job.yaml> [--target <kind>] [--run-id ID] [--json]
-#   fake-snek-tune cancel <run-id> [--json]
+#   fake-snek-tune run <job.yaml> [--target <kind>] [--run-id ID] [--runs-dir DIR] [--json]
+#   fake-snek-tune status [<run-id>] [--runs-dir DIR] [--json]
+#   fake-snek-tune logs <run-id> [--follow] [--runs-dir DIR] [--json]
+#   fake-snek-tune cancel <run-id> [--runs-dir DIR] [--json]
+#   fake-snek-tune merge <adapter> --out <dir> [--base ID] [--json]
+#   fake-snek-tune push|eval|targets ...      (exit 3: not implemented, as in the real tool)
 #
+# The runs dir is --runs-dir, else $SNEK_TUNE_RUNS, else ./runs/tune.
 # FAKE_SNEK_TUNE_SCENARIO: ok (default) | fail (run fails) | invalid (job invalid, exit 2).
 # FAKE_SNEK_TUNE_EVENTS overrides the fixture directory.
-# Cancel works like the real tool: `cancel <run-id>` drops a marker file that the running
-# replay checks between lines; it then emits run.finished "cancelled" and exits 4. SIGTERM
-# does the same.
+# A run whose job targets ssh, modal or runpod exits 3 before it is registered, like the
+# real tool until its remote targets land; FAKE_SNEK_TUNE_REMOTE=1 replays it instead and checks
+# that the provider keys are in the environment. FAKE_SNEK_TUNE_PUSH=1 does the same for push.
+# Cancel works like the real tool: `cancel <run-id>` drops a `cancel` file in the run dir
+# that the replay checks between lines; it then emits run.finished "cancelled" and exits 4.
+# SIGTERM does the same.
 # Exit codes as in the contract: 0 ok, 1 failed, 2 invalid, 3 not implemented, 4 cancelled.
 set -u
 
@@ -22,7 +31,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 events_dir="${FAKE_SNEK_TUNE_EVENTS:-$here/events}"
 delay="${FAKE_SNEK_TUNE_DELAY:-0.05}"
 scenario="${FAKE_SNEK_TUNE_SCENARIO:-ok}"
-state_dir="${FAKE_SNEK_TUNE_STATE:-${TMPDIR:-/tmp}}"
 
 now() { date -u +%Y-%m-%dT%H:%M:%S.000Z; }
 emit_log() { # run_id_json level message
@@ -31,29 +39,117 @@ emit_log() { # run_id_json level message
 
 cmd="${1:-}"
 [ "$#" -gt 0 ] && shift
-job="" target="" run_id=""
+arg="" target="" run_id="" runs_dir="${SNEK_TUNE_RUNS:-runs/tune}" out="" base="" follow=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --json|--schema-only|--follow) ;;
+    --json|--schema-only) ;;
+    -f|--follow) follow=1 ;;
     --target) target="${2:-}"; shift ;;
     --run-id) run_id="${2:-}"; shift ;;
-    --runs-dir) shift ;;
+    --runs-dir) runs_dir="${2:-}"; shift ;;
+    --out) out="${2:-}"; shift ;;
+    --base) base="${2:-}"; shift ;;
     -*) ;;
-    *) [ -z "$job" ] && job="$1" ;;
+    *) [ -z "$arg" ] && arg="$1" ;;
   esac
   shift
 done
+
+# status.json holds the `status` event fields on one line, without type and ts.
+status_event() { # dir
+  local line
+  line="$(cat "$1/status.json")"
+  printf '{"type":"status","ts":"%s",%s\n' "$(now)" "${line#\{}"
+}
+field() { # dir name -> raw JSON value of a top-level field
+  local line re
+  line="$(cat "$1/status.json")"
+  re="\"$2\":(\"[^\"]*\"|[^,}]*)"
+  [[ $line =~ $re ]] && printf '%s' "${BASH_REMATCH[1]}"
+}
+# Like the real registry: a running run whose process is gone is reported as failed.
+check_alive() { # dir
+  local st pid
+  st="$(field "$1" status)"
+  pid="$(field "$1" pid)"
+  if [ "$st" = '"running"' ] && [ "$pid" != "null" ] && ! kill -0 "$pid" 2>/dev/null; then
+    local line
+    line="$(cat "$1/status.json")"
+    line="${line/\"status\":\"running\"/\"status\":\"failed\"}"
+    line="${line/\"error\":null/\"error\":\"process exited without finishing\"}"
+    printf '%s\n' "$line" > "$1/status.json.tmp" && mv "$1/status.json.tmp" "$1/status.json"
+  fi
+}
+open_run() { # id; sets $dir, or exit 2
+  if [ -z "$1" ] || [ ! -f "$runs_dir/$1/status.json" ]; then
+    emit_log null error "no run '${1}' under $runs_dir"
+    exit 2
+  fi
+  dir="$runs_dir/$1"
+}
 
 case "$cmd" in
   --version|version)
     echo "snek-tune 0.1.0 (fake, replays fixtures)"
     exit 0
     ;;
-  cancel)
-    if [ -z "$job" ]; then emit_log null error "cancel needs a run id"; exit 2; fi
-    : > "$state_dir/fake-snek-tune-cancel-$job"
-    printf '{"schema_version":1,"run_id":"%s","ts":"%s","type":"status","name":"fake","status":"running","target":"local","run_dir":"runs/tune/%s","created":"%s"}\n' "$job" "$(now)" "$job" "$(now)"
+  status)
+    if [ -n "$arg" ]; then
+      open_run "$arg"
+      check_alive "$dir"
+      status_event "$dir"
+    elif [ -d "$runs_dir" ]; then
+      for d in "$runs_dir"/*/; do
+        [ -f "$d/status.json" ] || continue
+        check_alive "${d%/}"
+        status_event "${d%/}"
+      done
+    fi
     exit 0
+    ;;
+  logs)
+    open_run "$arg"
+    seen=0
+    while :; do
+      check_alive "$dir"
+      st="$(field "$dir" status)"
+      n="$(wc -l < "$dir/events.jsonl" | tr -d ' ')"
+      if [ "$n" -gt "$seen" ]; then
+        tail -n "+$((seen + 1))" "$dir/events.jsonl" | head -n "$((n - seen))"
+        seen="$n"
+      fi
+      case "$st" in '"succeeded"'|'"failed"'|'"cancelled"') follow=0 ;; esac
+      [ "$follow" = 1 ] || exit 0
+      sleep 0.2
+    done
+    ;;
+  cancel)
+    open_run "$arg"
+    now > "$dir/cancel"
+    status_event "$dir"
+    exit 0
+    ;;
+  merge)
+    if [ -z "$arg" ] || [ -z "$out" ]; then emit_log null error "merge needs an adapter and --out"; exit 2; fi
+    if [ ! -d "$arg" ]; then emit_log null error "adapter not found: $arg"; exit 2; fi
+    printf '{"schema_version":1,"run_id":null,"ts":"%s","type":"stage","name":"merge"}\n' "$(now)"
+    mkdir -p "$out"
+    printf '# merged model (fake)\n\nMerged from %s into %s.\n' "$arg" "${base:-the adapter base}" > "$out/README.md"
+    abs="$(cd "$out" && pwd)"
+    printf '{"schema_version":1,"run_id":null,"ts":"%s","type":"artifact","kind":"merged-model","path":"%s","url":null}\n' "$(now)" "$abs"
+    printf '{"schema_version":1,"run_id":null,"ts":"%s","type":"artifact","kind":"model-card","path":"%s/README.md","url":null}\n' "$(now)" "$abs"
+    exit 0
+    ;;
+  push|eval|targets)
+    if [ "$cmd" = push ] && [ -n "${FAKE_SNEK_TUNE_PUSH:-}" ]; then
+      open_run "$arg"
+      if [ -z "${HF_TOKEN:-}" ]; then emit_log "\"$arg\"" error "HF_TOKEN is not set"; exit 1; fi
+      printf '{"schema_version":1,"run_id":"%s","ts":"%s","type":"stage","name":"push"}\n' "$arg" "$(now)"
+      printf '{"schema_version":1,"run_id":"%s","ts":"%s","type":"artifact","kind":"adapter","path":null,"url":"https://huggingface.co/fake/%s"}\n' "$arg" "$(now)" "$arg"
+      exit 0
+    fi
+    emit_log null error "\`snek-tune $cmd\` is not implemented yet (later milestone)"
+    exit 3
     ;;
   validate|plan|run) ;;
   *)
@@ -62,6 +158,7 @@ case "$cmd" in
     ;;
 esac
 
+job="$arg"
 if [ -z "$job" ]; then
   emit_log null error "$cmd needs a job file"
   exit 2
@@ -70,9 +167,22 @@ if [ "$scenario" = "invalid" ]; then
   cat "$events_dir/validate-invalid.jsonl"
   exit 2
 fi
-if [ "$cmd" = "run" ] && [ -n "$target" ] && [ "$target" != "local" ]; then
-  emit_log null error "target $target is not implemented yet"
-  exit 3
+if [ "$cmd" = "run" ]; then
+  if [ -z "$target" ] && [ -f "$job" ]; then
+    if [[ $(cat "$job") =~ kind:\ *(ssh|modal|runpod) ]]; then target="${BASH_REMATCH[1]}"; fi
+  fi
+  [ -z "$target" ] && target=local
+  if [ -n "${FAKE_SNEK_TUNE_REMOTE:-}" ]; then
+    case "$target" in
+      modal) need="${MODAL_TOKEN_ID:-}" ; [ -z "${MODAL_TOKEN_SECRET:-}" ] && need="" ;;
+      runpod) need="${RUNPOD_API_KEY:-}" ;;
+      *) need=none ;;
+    esac
+    if [ -z "$need" ]; then emit_log null error "no credentials for $target"; exit 2; fi
+  elif [ "$target" != "local" ]; then
+    emit_log null error "target $target is not implemented yet (milestone 4); the job's target config is valid."
+    exit 3
+  fi
 fi
 
 case "$cmd" in
@@ -84,32 +194,65 @@ if [ ! -f "$file" ]; then
   emit_log null error "no fixture $file"
   exit 2
 fi
+if [ "$cmd" != "run" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] && printf '%s\n' "$line"
+  done < "$file"
+  exit 0
+fi
 
-[ -z "$run_id" ] && run_id="fake-$(date +%Y%m%d-%H%M%S)-$$"
-marker="$state_dir/fake-snek-tune-cancel-$run_id"
-rm -f "$marker"
+# run: register, then replay into events.jsonl and stdout.
+name="fake"
+if [ -f "$job" ] && [[ $(cat "$job") =~ (^|$'\n')name:\ *([A-Za-z0-9._-]+) ]]; then name="${BASH_REMATCH[2]}"; fi
+[ -z "$run_id" ] && run_id="$name-$(date -u +%Y%m%d-%H%M%S)-$(printf '%04x' $((RANDOM % 65536)))"
+dir="$runs_dir/$run_id"
+if [ -e "$dir" ]; then
+  emit_log null error "run directory already exists: $dir"
+  exit 2
+fi
+mkdir -p "$dir/adapter"
+cp "$job" "$dir/job.yaml" 2>/dev/null || : > "$dir/job.yaml"
+: > "$dir/events.jsonl"
+created="$(now)"
+step=null
+write_status() { # status finished_json error_json
+  printf '{"schema_version":1,"run_id":"%s","name":"%s","status":"%s","target":"'"$target"'","run_dir":"%s","pid":%s,"created":"%s","started":"%s","finished":%s,"step":%s,"total_steps":240,"error":%s,"output_dir":%s}\n' \
+    "$run_id" "$name" "$1" "$dir" "$([ "$1" = running ] && echo $$ || echo null)" "$created" "$created" "$2" "$step" "$3" \
+    "$([ "$1" = succeeded ] && printf '"%s/adapter"' "$dir" || echo null)" > "$dir/status.json.tmp"
+  mv "$dir/status.json.tmp" "$dir/status.json"
+}
+write_status running null null
+printf '# adapter (fake)\n' > "$dir/adapter/README.md"
 
+out_line() { printf '%s\n' "$1" >> "$dir/events.jsonl"; printf '%s\n' "$1"; }
 cancelled() {
-  rm -f "$marker"
-  printf '{"schema_version":1,"run_id":"%s","ts":"%s","type":"log","level":"warning","message":"cancel requested"}\n' "$run_id" "$(now)"
-  printf '{"schema_version":1,"run_id":"%s","ts":"%s","type":"run.finished","status":"cancelled","error":null}\n' "$run_id" "$(now)"
+  out_line "$(printf '{"schema_version":1,"run_id":"%s","ts":"%s","type":"log","level":"warning","message":"cancel requested"}' "$run_id" "$(now)")"
+  out_line "$(printf '{"schema_version":1,"run_id":"%s","ts":"%s","type":"run.finished","status":"cancelled","error":null}' "$run_id" "$(now)")"
+  write_status cancelled "\"$(now)\"" null
   exit 4
 }
 trap cancelled TERM INT
 
+final=succeeded error=null
 while IFS= read -r line || [ -n "$line" ]; do
   [ -z "$line" ] && continue
-  [ -e "$marker" ] && cancelled
+  [ -e "$dir/cancel" ] && cancelled
   if [[ $line =~ \"run_id\":\"([^\"]*)\" ]]; then
-    line="${line//${BASH_REMATCH[1]}/$run_id}"
+    old="${BASH_REMATCH[1]}"
+    line="${line//runs\/tune\/$old/$dir}"
+    line="${line//$old/$run_id}"
+    line="${line/\"target\":\"local\"/\"target\":\"$target\"}"
   fi
-  printf '%s\n' "$line"
+  if [[ $line =~ \"type\":\"metric\",\"step\":([0-9]+) ]]; then step="${BASH_REMATCH[1]}"; fi
+  if [[ $line =~ \"type\":\"run.finished\",\"status\":\"([a-z]+)\",\"error\":(\"[^\"]*\"|null) ]]; then
+    final="${BASH_REMATCH[1]}" error="${BASH_REMATCH[2]}"
+  fi
+  out_line "$line"
   if [ "$delay" != "0" ]; then
     sleep "$delay"
   fi
 done < "$file"
 
-if [ "$cmd" = "run" ] && [ "$scenario" = "fail" ]; then
-  exit 1
-fi
-exit 0
+write_status "$final" "\"$(now)\"" "$error"
+[ "$final" = succeeded ] && exit 0
+exit 1

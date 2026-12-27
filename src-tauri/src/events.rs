@@ -45,7 +45,12 @@ pub enum EventKind {
     #[serde(rename = "run.started")]
     RunStarted { name: Option<String>, target: Option<String>, run_dir: Option<String>, device: Option<String> },
     #[serde(rename = "stage")]
-    Stage { name: String },
+    Stage {
+        name: String,
+        /// Optimizer steps of the run, when the suite sends it on the train stage.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        total_steps: Option<u64>,
+    },
     #[serde(rename = "log")]
     Log { level: String, message: String },
     #[serde(rename = "metric")]
@@ -85,6 +90,9 @@ pub enum RunStatus {
     Succeeded,
     Failed,
     Cancelled,
+    /// App-side only, never in an event: the app stopped following and does not know the end.
+    #[serde(skip_deserializing)]
+    Lost,
 }
 
 impl RunStatus {
@@ -93,6 +101,7 @@ impl RunStatus {
             RunStatus::Succeeded => "succeeded",
             RunStatus::Failed => "failed",
             RunStatus::Cancelled => "cancelled",
+            RunStatus::Lost => "lost",
         }
     }
 }
@@ -117,6 +126,7 @@ struct RunStartedBody {
 #[derive(Deserialize)]
 struct StageBody {
     name: String,
+    total_steps: Option<u64>,
 }
 #[derive(Deserialize)]
 struct LogBody {
@@ -218,7 +228,10 @@ pub fn parse_event(value: Value) -> Result<Event, String> {
             });
             EventKind::RunStarted { name: b.name, target, run_dir: b.run_dir, device: b.device }
         }
-        "stage" => EventKind::Stage { name: body::<StageBody>(&obj, &ty)?.name },
+        "stage" => {
+            let b: StageBody = body(&obj, &ty)?;
+            EventKind::Stage { name: b.name, total_steps: b.total_steps }
+        }
         "log" => {
             let b: LogBody = body(&obj, &ty)?;
             EventKind::Log { level: b.level, message: b.message }
@@ -305,8 +318,8 @@ mod tests {
         );
         assert_eq!(e.run_id.as_deref(), Some("r1"));
 
-        let e = ev(r#"{"run_id":"r1","ts":1.5,"type":"stage","name":"train"}"#);
-        assert_eq!(e.kind, EventKind::Stage { name: "train".into() });
+        let e = ev(r#"{"run_id":"r1","ts":1.5,"type":"stage","name":"train","total_steps":9}"#);
+        assert_eq!(e.kind, EventKind::Stage { name: "train".into(), total_steps: Some(9) });
         assert_eq!(e.schema_version, 1, "missing schema_version defaults to 1");
 
         let e = ev(r#"{"schema_version":1,"run_id":"r1","ts":"t","type":"log","level":"warning","message":"hi"}"#);
@@ -371,7 +384,7 @@ mod tests {
     #[test]
     fn ignores_unknown_fields_and_keeps_unknown_types() {
         let e = ev(r#"{"schema_version":1,"run_id":"r1","ts":"t","type":"stage","name":"x","new_field":[1,2]}"#);
-        assert_eq!(e.kind, EventKind::Stage { name: "x".into() });
+        assert_eq!(e.kind, EventKind::Stage { name: "x".into(), total_steps: None });
         let e = ev(r#"{"schema_version":1,"run_id":"r1","ts":"t","type":"merge.progress","pct":3}"#);
         match e.kind {
             EventKind::Other { event_type, data } => {
