@@ -10,6 +10,7 @@
       "prerelease": false,
       "extra-files": [
         { "type": "toml", "path": "src-tauri/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "src-tauri/Cargo.lock", "jsonpath": "$.package[?(@.name.value=='snek-studio')].version" },
         { "type": "json", "path": "src-tauri/tauri.conf.json", "jsonpath": "$.version" }
       ]
     }
