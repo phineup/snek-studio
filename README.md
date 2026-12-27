@@ -15,6 +15,8 @@ fine-tuning jobs on this machine and on remote GPUs (SSH, Modal, RunPod).
 - `npm run tauri:dev:fake` runs the app against `fixtures/fake-snek-tune`, which replays
   `fixtures/events/*.jsonl`. `npm run tauri:dev` uses `snek-tune` from `PATH`, or the program set in
   Settings.
+- UI: UI SDK behind the shadcn/ui components in `src/components/ui` (Tailwind CSS); shared
+  compositions are in `src/components/common.tsx`. Add a component with `npx shadcn add <name>`.
 - Tests: `npm test`, `npm run typecheck`, `cd src-tauri && cargo test`. With
   `SNEK_TUNE_REAL=<path to snek-tune>` the Rust tests also run the real `validate` and `plan`; with
   `SNEK_TUNE_REAL_BASE=<directory of a tiny base model, files not symlinks>` as well they train it on the CPU, reattach to the run after

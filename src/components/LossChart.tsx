@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Phineup. All rights reserved. Proprietary; see LICENSE.
 
-// Small dependency-free SVG line chart for loss and other metric curves.
+// Line chart for loss and other metric curves, on the shadcn/ui chart.
 
+import { useMemo } from "react";
+import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import type { Point } from "../lib/runState";
 
 export interface Series {
+  /** Unique key when names can repeat (runs of the same job). */
+  id?: string;
   name: string;
   points: Point[];
   color: string;
@@ -18,9 +24,6 @@ interface Props {
   empty?: string;
 }
 
-const W = 640;
-const PAD = { l: 52, r: 12, t: 12, b: 28 };
-
 /** Even-stride downsampling that always keeps the last point. */
 export function downsample(points: Point[], max: number): Point[] {
   if (points.length <= max) return points;
@@ -31,94 +34,123 @@ export function downsample(points: Point[], max: number): Point[] {
   return out;
 }
 
-export function extent(series: Series[]) {
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-  for (const s of series)
-    for (const p of s.points) {
-      x0 = Math.min(x0, p.step);
-      x1 = Math.max(x1, p.step);
-      y0 = Math.min(y0, p.value);
-      y1 = Math.max(y1, p.value);
-    }
-  if (!Number.isFinite(x0)) return null;
-  if (x0 === x1) x1 = x0 + 1;
-  if (y0 === y1) {
-    y0 -= 0.5;
-    y1 += 0.5;
-  }
-  const pad = (y1 - y0) * 0.05;
-  return { x0, x1, y0: y0 - pad, y1: y1 + pad };
-}
-
-export function pathFor(points: Point[], sx: (x: number) => number, sy: (y: number) => number): string {
-  return points.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.step).toFixed(1)},${sy(p.value).toFixed(1)}`).join("");
-}
-
-function fmt(v: number): string {
+export function fmt(v: number): string {
   const a = Math.abs(v);
   if (a !== 0 && (a < 1e-3 || a >= 1e5)) return v.toExponential(1);
   return Number(v.toPrecision(3)).toString();
 }
 
+/** The point closest to a step; points are ordered by step. */
+export function nearest(points: Point[], step: number): Point | null {
+  if (points.length === 0) return null;
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].step < step) lo = mid + 1;
+    else hi = mid;
+  }
+  const before = points[lo - 1];
+  return before && step - before.step <= points[lo].step - step ? before : points[lo];
+}
+
+type Row = { step: number } & Record<string, number>;
+
+/** One row per step that any series has; series `i` is column `s<i>`. */
+export function toRows(series: Series[]): Row[] {
+  const rows = new Map<number, Row>();
+  series.forEach((s, i) => {
+    for (const p of s.points) {
+      const row = rows.get(p.step) ?? ({ step: p.step } as Row);
+      row[`s${i}`] = p.value;
+      rows.set(p.step, row);
+    }
+  });
+  return [...rows.values()].sort((a, b) => a.step - b.step);
+}
+
 export function LossChart({ series, height = 240, title, empty = "No data yet" }: Props) {
-  const visible = series.filter((s) => s.points.length > 0).map((s) => ({ ...s, points: downsample(s.points, 1500) }));
-  const ext = extent(visible);
-  const H = height;
+  const visible = useMemo(() => series.filter((s) => s.points.length > 0).map((s) => ({ ...s, points: downsample(s.points, 1000) })), [series]);
+  const rows = useMemo(() => toRows(visible), [visible]);
+  const config: ChartConfig = Object.fromEntries(visible.map((s, i) => [`s${i}`, { label: s.name, color: s.color }]));
   return (
-    <figure className="chart" aria-label={title ?? "chart"}>
-      {title && <figcaption>{title}</figcaption>}
-      {!ext ? (
-        <div className="chart-empty" style={{ height: H }}>{empty}</div>
-      ) : (
-        (() => {
-          const sx = (x: number) => PAD.l + ((x - ext.x0) / (ext.x1 - ext.x0)) * (W - PAD.l - PAD.r);
-          const sy = (y: number) => PAD.t + (1 - (y - ext.y0) / (ext.y1 - ext.y0)) * (H - PAD.t - PAD.b);
-          const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => ext.y0 + f * (ext.y1 - ext.y0));
-          const xTicks = [0, 0.5, 1].map((f) => Math.round(ext.x0 + f * (ext.x1 - ext.x0)));
-          return (
-            <svg viewBox={`0 0 ${W} ${H}`} role="img" preserveAspectRatio="none" style={{ width: "100%", height: H }}>
-              {yTicks.map((t) => (
-                <g key={`y${t}`}>
-                  <line className="grid" x1={PAD.l} x2={W - PAD.r} y1={sy(t)} y2={sy(t)} />
-                  <text className="tick" x={PAD.l - 6} y={sy(t) + 4} textAnchor="end">{fmt(t)}</text>
-                </g>
-              ))}
-              {xTicks.map((t) => (
-                <text key={`x${t}`} className="tick" x={sx(t)} y={H - 8} textAnchor="middle">{t}</text>
-              ))}
-              {visible.map((s) => (
-                <path
-                  key={s.name}
-                  data-series={s.name}
-                  d={pathFor(s.points, sx, sy)}
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth={2}
-                  strokeDasharray={s.dashed ? "6 4" : undefined}
-                  vectorEffect="non-scaling-stroke"
+    <Card size="sm" role="group" aria-label={title ?? "chart"}>
+      {title && (
+        <CardHeader>
+          <CardTitle>{title}</CardTitle>
+        </CardHeader>
+      )}
+      <CardContent className="flex flex-col gap-2">
+        {visible.length === 0 ? (
+          <div className="grid place-items-center text-sm text-muted-foreground" style={{ height }}>
+            {empty}
+          </div>
+        ) : (
+          <>
+            <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
+              <LineChart data={rows} margin={{ top: 6, right: 12, bottom: 0, left: 0 }}>
+                <CartesianGrid vertical={false} />
+                <XAxis dataKey="step" type="number" domain={["dataMin", "dataMax"]} tickLine={false} axisLine={false} minTickGap={40} />
+                <YAxis domain={["auto", "auto"]} tickFormatter={fmt} tickLine={false} axisLine={false} width={56} />
+                <ChartTooltip
+                  isAnimationActive={false}
+                  content={({ active, label }) => {
+                    const step = Number(label);
+                    // Runs log at different steps: each shows its value nearest to the hovered one.
+                    const payload = visible.map((s, i) => ({ name: `s${i}`, dataKey: `s${i}`, value: nearest(s.points, step)!.value, color: s.color, graphicalItemId: `s${i}` }));
+                    return (
+                      <ChartTooltipContent
+                        active={active}
+                        payload={payload}
+                        labelFormatter={() => `step ${step.toLocaleString()}`}
+                        formatter={(value, name) => {
+                          const i = Number(String(name).slice(1));
+                          const at = nearest(visible[i].points, step)!.step;
+                          return (
+                            <>
+                              <span className="size-2.5 rounded-[2px]" style={{ background: visible[i].color }} />
+                              <span className="text-muted-foreground">
+                                {visible[i].name}
+                                {at !== step && ` @ ${at.toLocaleString()}`}
+                              </span>
+                              <span className="ml-auto font-medium tabular-nums">{fmt(Number(value))}</span>
+                            </>
+                          );
+                        }}
+                      />
+                    );
+                  }}
                 />
-              ))}
-              {visible.map((s) =>
-                s.points.length <= 40
-                  ? s.points.map((p) => <circle key={`${s.name}${p.step}`} cx={sx(p.step)} cy={sy(p.value)} r={2.5} fill={s.color} />)
-                  : null,
-              )}
-            </svg>
-          );
-        })()
-      )}
-      {visible.length > 0 && (
-        <div className="legend">
-          {visible.map((s) => {
-            const last = s.points[s.points.length - 1];
-            return (
-              <span key={s.name}>
-                <i style={{ background: s.color }} /> {s.name} <b>{fmt(last.value)}</b> @ {last.step}
-              </span>
-            );
-          })}
-        </div>
-      )}
-    </figure>
+                {visible.map((s, i) => (
+                  <Line
+                    key={s.id ?? s.name}
+                    dataKey={`s${i}`}
+                    name={`s${i}`}
+                    type="linear"
+                    stroke={s.color}
+                    strokeWidth={2}
+                    strokeDasharray={s.dashed ? "6 4" : undefined}
+                    dot={s.points.length <= 40 ? { r: s.points.length === 1 ? 4 : 2.5, fill: s.color, strokeWidth: 0 } : false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                ))}
+              </LineChart>
+            </ChartContainer>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {visible.map((s) => {
+                const last = s.points[s.points.length - 1];
+                return (
+                  <span key={s.id ?? s.name} data-series={s.name} className="inline-flex items-center gap-1.5">
+                    <span className="h-[3px] w-3" style={{ background: s.color }} />
+                    {s.name} <b className="font-medium text-foreground tabular-nums">{fmt(last.value)}</b> @ {last.step}
+                  </span>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }

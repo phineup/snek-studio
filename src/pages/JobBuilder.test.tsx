@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Phineup. All rights reserved. Proprietary; see LICENSE.
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const startJob = vi.fn(async () => "s-1");
@@ -35,7 +36,8 @@ describe("JobBuilderPage", () => {
   it("writes the connection into the target block and starts a plan", async () => {
     const track = vi.fn();
     render(<JobBuilderPage connections={conns} sessions={{}} track={track} />);
-    fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "ssh-1" } });
+    await userEvent.click(screen.getByRole("combobox", { name: "Connection" }));
+    await userEvent.click(await screen.findByRole("option", { name: "box (ssh)" }));
     const yaml = (screen.getByLabelText("Job YAML") as HTMLTextAreaElement).value;
     expect(yaml).toMatch(/target: \{ kind: ssh, host: gpu\.lan, port: 22 \}|kind: ssh/);
     await act(async () => {
@@ -43,6 +45,22 @@ describe("JobBuilderPage", () => {
     });
     expect(startJob).toHaveBeenCalledWith(expect.objectContaining({ mode: "plan", connection_id: "ssh-1", job_name: "snek-xl-qwen2.5coder1.5b-v1" }));
     expect(track).toHaveBeenCalledWith("s-1");
+  });
+
+  it("replaces the job with a template only after a confirmation", async () => {
+    render(<JobBuilderPage connections={[]} sessions={{}} track={() => {}} />);
+    const editor = screen.getByLabelText("Job YAML") as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: "name: mine" } });
+    const choose = async () => {
+      await userEvent.click(screen.getByRole("combobox", { name: "Template" }));
+      await userEvent.click((await screen.findAllByRole("option"))[0]);
+    };
+    await choose();
+    await userEvent.click(await screen.findByRole("button", { name: "Keep as is" }));
+    expect(editor.value).toBe("name: mine");
+    await choose();
+    await userEvent.click(await screen.findByRole("button", { name: "Use template" }));
+    expect(editor.value).toContain("schema_version");
   });
 
   it("coerces form values", () => {

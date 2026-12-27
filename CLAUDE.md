@@ -8,3 +8,4 @@
 - The app MUST NOT train models itself; it drives the `snek-tune` CLI and reads its JSON-lines events (contract: `phineup/snek-research` `plans/snek-tune.md`).
 - Secrets MUST live in the OS keychain, never in files or SQLite.
 - Tests MUST pass before a commit (`npm test`, `npm run typecheck`, `cargo test` in `src-tauri`); the package manager is npm.
+- The UI MUST be built with UI SDK (`@ui-sdk/react`, pinned) through the shadcn/ui components in `src/components/ui`; native controls, browser dialogs and other UI libraries are forbidden (`src/ui-rules.test.ts` checks it).

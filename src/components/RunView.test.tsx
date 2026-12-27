@@ -16,7 +16,7 @@ describe("RunView", () => {
     const { container } = render(<RunView state={state} />);
     expect(screen.getByText("not available yet")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("target runpod is not implemented yet");
-    expect(container.querySelector(".alert-error, .badge-failed")).toBeNull();
+    expect(container.querySelector("[role=alert], [data-state=failed]")).toBeNull();
   });
 
   it("shows progress once the step count is known", () => {
@@ -25,7 +25,7 @@ describe("RunView", () => {
       event({ type: "metric", name: "train/loss", step: 50, value: 1 }),
     ]);
     render(<RunView state={state} />);
-    const bar = screen.getByLabelText("Training progress") as HTMLProgressElement;
-    expect([bar.value, bar.max]).toEqual([50, 200]);
+    const bar = screen.getByRole("progressbar", { name: "step 50 / 200" });
+    expect([bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemax")]).toEqual(["50", "200"]);
   });
 });

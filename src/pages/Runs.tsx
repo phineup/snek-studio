@@ -4,8 +4,12 @@
 // that snek-tune knows but the app did not start can be added from the registry.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CheckField, ConfirmButton, Muted, Notice, Page, Section, StatusBadge } from "../components/common";
 import { MergeForm } from "../components/MergeForm";
-import { RunView, StatusBadge } from "../components/RunView";
+import { RunView } from "../components/RunView";
 import { api, duration, errorText, isTraining, type Connection, type RegistryRun, type RunRecord } from "../lib/api";
 import { currentStep, METRICS, replay, type RunState } from "../lib/runState";
 
@@ -58,40 +62,47 @@ function Registry({ onAttached }: { onAttached: (session: string) => void }) {
   };
   const other = list?.filter((r) => r.session === null) ?? [];
   return (
-    <section className="card">
-      <div className="row">
-        <h3>Runs started outside the app</h3>
-        <span className="muted small">From the snek-tune registry of the working directory.</span>
-        <span className="spacer" />
-        <button onClick={load} disabled={busy}>
-          {busy ? "Working…" : "Look for runs"}
-        </button>
-      </div>
-      {err && <div className="alert alert-error">{err}</div>}
-      {list && other.length === 0 && <div className="muted">None: every registered run is in the history.</div>}
-      {other.length > 0 && (
-        <table>
-          <tbody>
-            {other.map((r) => (
-              <tr key={r.status.run_id}>
-                <td>
-                  <code className="small">{r.status.run_id}</code>
-                </td>
-                <td>{String(r.status.target ?? "")}</td>
-                <td>
-                  <StatusBadge status={String(r.status.status)} />
-                </td>
-                <td>
-                  <button onClick={() => attach(r.status.run_id!)} disabled={busy}>
-                    Add to history
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <Section
+      title="Runs started outside the app"
+      extra={
+        <>
+          <Muted>From the snek-tune registry of the working directory.</Muted>
+          <span className="flex-1" />
+          <Button variant="outline" onClick={load} disabled={busy}>
+            {busy ? "Working…" : "Look for runs"}
+          </Button>
+        </>
+      }
+    >
+      {(err || list) && (
+        <>
+          {err && <Notice tone="error">{err}</Notice>}
+          {list && other.length === 0 && <Muted>None: every registered run is in the history.</Muted>}
+          {other.length > 0 && (
+            <Table>
+              <TableBody>
+                {other.map((r) => (
+                  <TableRow key={r.status.run_id}>
+                    <TableCell>
+                      <code className="text-xs">{r.status.run_id}</code>
+                    </TableCell>
+                    <TableCell>{String(r.status.target ?? "")}</TableCell>
+                    <TableCell>
+                      <StatusBadge status={String(r.status.status)} />
+                    </TableCell>
+                    <TableCell>
+                      <Button variant="outline" size="sm" aria-label={`Add ${r.status.run_id} to history`} onClick={() => attach(r.status.run_id!)} disabled={busy}>
+                        Add to history
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -160,70 +171,75 @@ export function RunsPage({ connections, sessions, track }: Props) {
   const active = state?.status === "running";
 
   const act = (p: Promise<unknown>, then?: () => void) => p.then(then).catch((e) => setErr(errorText(e)));
-  const remove = (r: RunRecord) => {
-    if (window.confirm(`Remove "${r.job_name}" from the history? The run directory and its files stay on disk.`))
-      act(api.deleteRun(r.id), () => {
-        select(null);
-        load();
-      });
-  };
+  const remove = (r: RunRecord) =>
+    act(api.deleteRun(r.id), () => {
+      select(null);
+      load();
+    });
+  const NUM = "text-right tabular-nums";
 
   return (
-    <div className="page">
-      <div className="row">
-        <h1>Runs</h1>
-        <span className="spacer" />
-        <input aria-label="Filter runs" placeholder="Filter by name, id, status…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <label className="check">
-          <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-          Show validate, plan, merge and push
-        </label>
-        <button onClick={load}>Refresh</button>
-      </div>
-      <table className="runs">
-        <thead>
-          <tr>
-            <th>Started</th>
-            <th>Job</th>
-            {all && <th>Command</th>}
-            <th>Where</th>
-            <th>Status</th>
-            <th className="n">Step</th>
-            <th className="n">Train loss</th>
-            <th className="n">Best eval loss</th>
-            <th className="n">Duration</th>
-          </tr>
-        </thead>
-        <tbody>
+    <Page
+      title="Runs"
+      actions={
+        <>
+          <Input aria-label="Filter runs" className="w-60" placeholder="Filter by name, id, status…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <CheckField label="Show validate, plan, merge and push" checked={all} onChange={setAll} />
+          <Button variant="outline" onClick={load}>
+            Refresh
+          </Button>
+        </>
+      }
+    >
+      <Table aria-label="Run history">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Started</TableHead>
+            <TableHead>Job</TableHead>
+            {all && <TableHead>Command</TableHead>}
+            <TableHead>Where</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead className={NUM}>Step</TableHead>
+            <TableHead className={NUM}>Train loss</TableHead>
+            <TableHead className={NUM}>Best eval loss</TableHead>
+            <TableHead className={NUM}>Duration</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {shown.length === 0 && (
-            <tr>
-              <td colSpan={9} className="muted">
+            <TableRow>
+              <TableCell colSpan={9} className="text-muted-foreground">
                 {runs.length === 0 ? "No runs yet. Start one from the job builder." : "No run matches."}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           )}
           {shown.map((r) => {
             const n = rowNumbers(r, sessions[r.id]);
             return (
-              <tr key={r.id} className={r.id === selected ? "selected" : ""} onClick={() => select(r.id)}>
-                <td>{new Date(r.started_at).toLocaleString()}</td>
-                <td title={r.cli_run_id ?? undefined}>{r.job_name}</td>
-                {all && <td>{r.mode}</td>}
-                <td>{where(r)}</td>
-                <td>
+              // A press on the job's button bubbles to the row, so the whole row opens the run.
+              <TableRow key={r.id} data-state={r.id === selected ? "selected" : undefined} className="cursor-pointer" onClick={() => select(r.id)}>
+                <TableCell>{new Date(r.started_at).toLocaleString()}</TableCell>
+                <TableCell title={r.cli_run_id ?? undefined}>
+                  <Button variant="link" className="h-auto p-0">
+                    {r.job_name}
+                  </Button>
+                </TableCell>
+                {all && <TableCell>{r.mode}</TableCell>}
+                <TableCell>{where(r)}</TableCell>
+                <TableCell>
                   <StatusBadge status={n.status} notImplemented={n.notImplemented} />
-                </td>
-                <td className="n">{n.step === null ? "" : `${n.step}${n.total ? ` / ${n.total}` : ""}`}</td>
-                <td className="n">{num(n.loss)}</td>
-                <td className="n">{num(n.evalLoss)}</td>
-                <td className="n">{r.finished_at ? duration((r.finished_at - r.started_at) / 1000) : ""}</td>
-              </tr>
+                </TableCell>
+                <TableCell className={NUM}>{n.step === null ? "" : `${n.step}${n.total ? ` / ${n.total}` : ""}`}</TableCell>
+                <TableCell className={NUM}>{num(n.loss)}</TableCell>
+                <TableCell className={NUM}>{num(n.evalLoss)}</TableCell>
+                <TableCell className={NUM}>{r.finished_at ? duration((r.finished_at - r.started_at) / 1000) : ""}</TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       <Registry onAttached={openStarted} />
-      {err && <div className="alert alert-error">{err}</div>}
+      {err && <Notice tone="error">{err}</Notice>}
       {state && rec && (
         <RunView
           state={state}
@@ -233,12 +249,24 @@ export function RunsPage({ connections, sessions, track }: Props) {
             !active && (
               <>
                 {rec.status === "lost" && isTraining(rec) && rec.cli_run_id && (
-                  <button onClick={() => act(api.reattach(rec.id), () => openStarted(rec.id))}>Reattach</button>
+                  <Button variant="outline" onClick={() => act(api.reattach(rec.id), () => openStarted(rec.id))}>
+                    Reattach
+                  </Button>
                 )}
-                {adapter && isTraining(rec) && <button onClick={() => setMerging(true)}>Merge adapter</button>}
-                <button className="danger" onClick={() => remove(rec)}>
+                {adapter && isTraining(rec) && (
+                  <Button variant="outline" onClick={() => setMerging(true)}>
+                    Merge adapter
+                  </Button>
+                )}
+                <ConfirmButton
+                  destructive
+                  title={`Remove ${rec.job_name} from the history?`}
+                  description="The run directory and its files stay on disk."
+                  action="Remove run"
+                  onConfirm={() => remove(rec)}
+                >
                   Remove from history
-                </button>
+                </ConfirmButton>
               </>
             )
           }
@@ -246,11 +274,10 @@ export function RunsPage({ connections, sessions, track }: Props) {
       )}
       {merging && rec && adapter && <MergeForm session={rec.id} adapter={adapter} onStarted={openStarted} onClose={() => setMerging(false)} />}
       {rec && rec.job_yaml && (
-        <details className="card">
-          <summary>Job YAML</summary>
-          <pre>{rec.job_yaml}</pre>
-        </details>
+        <Section title="Job YAML">
+          <pre className="font-mono text-xs whitespace-pre-wrap">{rec.job_yaml}</pre>
+        </Section>
       )}
-    </div>
+    </Page>
   );
 }

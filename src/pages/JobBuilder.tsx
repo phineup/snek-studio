@@ -4,6 +4,10 @@
 // with Validate / Plan / Run buttons that call `snek-tune <cmd> <job> --json`.
 
 import { useEffect, useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { CheckField, ConfirmDialog, Muted, Notice, Page, Row, Section, SelectField, TextField } from "../components/common";
 import { RunView } from "../components/RunView";
 import { api, errorText, type Connection } from "../lib/api";
 import { getAt, jobName, parseJob, setInYaml, targetFor, TEMPLATES, type JobPath } from "../lib/job";
@@ -84,41 +88,35 @@ function display(v: unknown): string {
   return String(v);
 }
 
-function Field({ def, value, onChange, disabled }: { def: FieldDef; value: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {
-  const id = def.path.join(".");
-  if (def.kind === "bool")
+/** Shown for a field that is not in the YAML; the contract's default applies. */
+const DEFAULT = "default";
+
+function JobField({ def, value, onChange, disabled }: { def: FieldDef; value: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {
+  if (def.kind === "bool") return <CheckField label={def.label} checked={value === true} disabled={disabled} onChange={onChange} />;
+  if (def.kind === "select")
     return (
-      <label className="check">
-        <input id={id} type="checkbox" checked={value === true} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-        {def.label}
-      </label>
+      <SelectField
+        label={def.label}
+        value={display(value) || DEFAULT}
+        options={[DEFAULT, ...def.options!].map((o) => ({ value: o, label: o }))}
+        disabled={disabled}
+        onChange={(v) => onChange(v === DEFAULT ? undefined : v)}
+      />
     );
   return (
-    <label htmlFor={id}>
-      {def.label}
-      {def.kind === "select" ? (
-        <select id={id} value={display(value)} disabled={disabled} onChange={(e) => onChange(e.target.value || undefined)}>
-          <option value="">default</option>
-          {def.options!.map((o) => (
-            <option key={o}>{o}</option>
-          ))}
-        </select>
-      ) : (
-        <input
-          id={id}
-          defaultValue={display(value)}
-          key={display(value)}
-          placeholder={def.placeholder}
-          disabled={disabled}
-          onBlur={(e) => {
-            if (e.target.value !== display(value)) onChange(coerce(def.kind, e.target.value));
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-          }}
-        />
-      )}
-    </label>
+    <TextField
+      label={def.label}
+      defaultValue={display(value)}
+      key={display(value)}
+      placeholder={def.placeholder}
+      disabled={disabled}
+      onBlur={(e) => {
+        if (e.currentTarget.value !== display(value)) onChange(coerce(def.kind, e.currentTarget.value));
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
   );
 }
 
@@ -141,6 +139,7 @@ export function JobBuilderPage({ connections, sessions, track }: Props) {
   const [connId, setConnId] = useState<string>("local");
   const [session, setSession] = useState<string | null>(null);
   const [err, setErr] = useState<string>();
+  const [template, setTemplate] = useState<string | null>(null);
   const [workdir, setWorkdir] = useState<string>("");
 
   useEffect(() => {
@@ -191,133 +190,138 @@ export function JobBuilderPage({ connections, sessions, track }: Props) {
   const running = live?.status === "running";
   const formOff = parsed.syntaxError;
 
+  const grid = "grid grid-cols-2 items-end gap-3";
   return (
-    <div className="page builder">
-      <h1>Job builder</h1>
-      <div className="row">
-        <label>
-          Template{" "}
-          <select
-            aria-label="Template"
-            value=""
-            onChange={(e) => {
-              if (e.target.value && window.confirm("Replace the current job with this template?")) setText(TEMPLATES[e.target.value].yaml);
-            }}
-          >
-            <option value="">choose…</option>
-            {Object.entries(TEMPLATES).map(([k, t]) => (
-              <option key={k} value={k}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Connection{" "}
-          <select aria-label="Connection" value={connId} onChange={(e) => chooseConnection(e.target.value)}>
-            <option value="local">This machine</option>
-            {connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.kind})
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="spacer" />
-        <button onClick={() => start("validate")} disabled={running}>
+    <Page title="Job builder">
+      <Row>
+        <SelectField
+          inline
+          label="Template"
+          value={null}
+          placeholder="Choose…"
+          options={Object.entries(TEMPLATES).map(([k, t]) => ({ value: k, label: t.label }))}
+          onChange={setTemplate}
+        />
+        <SelectField
+          inline
+          label="Connection"
+          value={connId}
+          options={[{ value: "local", label: "This machine" }, ...connections.map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` }))]}
+          onChange={chooseConnection}
+        />
+        <span className="flex-1" />
+        <Button variant="outline" onClick={() => start("validate")} disabled={running}>
           Validate
-        </button>
-        <button onClick={() => start("plan")} disabled={running || parsed.issues.length > 0}>
+        </Button>
+        <Button variant="outline" onClick={() => start("plan")} disabled={running || parsed.issues.length > 0}>
           Plan
-        </button>
-        <button className="primary" onClick={() => start("run")} disabled={running || parsed.issues.length > 0}>
+        </Button>
+        <Button onClick={() => start("run")} disabled={running || parsed.issues.length > 0}>
           Run
-        </button>
-      </div>
+        </Button>
+      </Row>
+      <ConfirmDialog
+        open={template !== null}
+        onClose={() => setTemplate(null)}
+        title="Replace the current job?"
+        description="The template replaces everything in the editor."
+        action="Use template"
+        onConfirm={() => template && setText(TEMPLATES[template].yaml)}
+      />
       {mismatch && (
-        <div className="alert alert-warning">
+        <Notice tone="warning">
           The job's target is <code>{String(targetKind ?? "missing")}</code> but the selected connection is{" "}
-          <code>{conn?.kind ?? "local"}</code>. Pick the connection again to rewrite the target block.
-        </div>
+          <code>{conn?.kind ?? "local"}</code>.{" "}
+          <Button variant="link" size="xs" className="px-0" onClick={() => chooseConnection(connId)}>
+            Rewrite the target block
+          </Button>
+        </Notice>
       )}
-      {err && <div className="alert alert-error">{err}</div>}
+      {err && <Notice tone="error">{err}</Notice>}
 
-      <div className="split">
-        <div className="form">
-          {formOff && <div className="alert alert-warning">Fix the YAML syntax to use the form.</div>}
-          <fieldset disabled={formOff}>
-            <legend>Job</legend>
-            <Field def={{ path: ["name"], label: "Name", kind: "text", placeholder: "snek-<domain>-<base>-<version>" }} value={getAt(value, ["name"])} onChange={(v) => set(["name"], v)} />
-            <label>
-              Base source
-              <select
-                value={display(baseSource)}
-                onChange={(e) => set(["base"], e.target.value === "snek" ? { source: "snek", path: "" } : { source: "hf", id: "" })}
-              >
-                <option value="hf">Hugging Face</option>
-                <option value="snek">snek checkpoint</option>
-              </select>
-            </label>
-            {baseSource === "snek" ? (
-              <Field def={{ path: ["base", "path"], label: "Checkpoint dir", kind: "text", placeholder: "runs/small/ckpt" }} value={getAt(value, ["base", "path"])} onChange={(v) => set(["base", "path"], v)} />
-            ) : (
-              <Field def={{ path: ["base", "id"], label: "Model id", kind: "text", placeholder: "Qwen/Qwen2.5-Coder-1.5B-Instruct" }} value={getAt(value, ["base", "id"])} onChange={(v) => set(["base", "id"], v)} />
-            )}
-            {targetKind === "local" || targetKind === undefined ? (
-              <Field
-                def={{ path: ["target", "device"], label: "Local device", kind: "select", options: ["auto", "cpu", "mps", "cuda"] }}
-                value={getAt(value, ["target", "device"])}
-                onChange={(v) => set(["target", "device"], v)}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(320px,420px)_1fr]">
+        <div className="flex flex-col gap-3">
+          {formOff && <Notice tone="warning">Fix the YAML syntax to use the form.</Notice>}
+          <Section title="Job">
+            <div className={grid}>
+              <JobField disabled={formOff} def={{ path: ["name"], label: "Name", kind: "text", placeholder: "snek-<domain>-<base>-<version>" }} value={getAt(value, ["name"])} onChange={(v) => set(["name"], v)} />
+              <SelectField
+                label="Base source"
+                disabled={formOff}
+                value={display(baseSource) || null}
+                options={[
+                  { value: "hf", label: "Hugging Face" },
+                  { value: "snek", label: "snek checkpoint" },
+                ]}
+                onChange={(v) => set(["base"], v === "snek" ? { source: "snek", path: "" } : { source: "hf", id: "" })}
               />
-            ) : null}
-          </fieldset>
-          {[
-            ["Method", METHOD],
-            ["Data", DATA],
-            ["Training", TRAIN],
-            ["Output", OUTPUT],
-          ].map(([legend, defs]) => (
-            <fieldset key={legend as string} disabled={formOff}>
-              <legend>{legend as string}</legend>
-              {(defs as FieldDef[]).map((d) => (
-                <Field
-                  key={d.path.join(".")}
-                  def={d}
-                  value={getAt(value, d.path)}
-                  onChange={(v) => {
-                    const idx = d.path.findIndex((p) => typeof p === "number");
-                    if (d.path[0] === "output" && d.path[1] === "push") {
-                      set(["output", "push"], v === undefined ? null : { hf_repo: v, private: true });
-                    } else if (v === undefined && idx > 0) {
-                      // Clearing the only file of a list removes the list (e.g. no eval file).
-                      set(d.path.slice(0, idx), undefined);
-                    } else set(d.path, v);
-                  }}
+              {baseSource === "snek" ? (
+                <JobField disabled={formOff} def={{ path: ["base", "path"], label: "Checkpoint dir", kind: "text", placeholder: "runs/small/ckpt" }} value={getAt(value, ["base", "path"])} onChange={(v) => set(["base", "path"], v)} />
+              ) : (
+                <JobField disabled={formOff} def={{ path: ["base", "id"], label: "Model id", kind: "text", placeholder: "Qwen/Qwen2.5-Coder-1.5B-Instruct" }} value={getAt(value, ["base", "id"])} onChange={(v) => set(["base", "id"], v)} />
+              )}
+              {(targetKind === "local" || targetKind === undefined) && (
+                <JobField
+                  disabled={formOff}
+                  def={{ path: ["target", "device"], label: "Local device", kind: "select", options: ["auto", "cpu", "mps", "cuda"] }}
+                  value={getAt(value, ["target", "device"])}
+                  onChange={(v) => set(["target", "device"], v)}
                 />
-              ))}
-            </fieldset>
+              )}
+            </div>
+          </Section>
+          {(
+            [
+              ["Method", METHOD],
+              ["Data", DATA],
+              ["Training", TRAIN],
+              ["Output", OUTPUT],
+            ] as [string, FieldDef[]][]
+          ).map(([legend, defs]) => (
+            <Section key={legend} title={legend}>
+              <div className={grid}>
+                {defs.map((d) => (
+                  <JobField
+                    key={d.path.join(".")}
+                    def={d}
+                    disabled={formOff}
+                    value={getAt(value, d.path)}
+                    onChange={(v) => {
+                      const idx = d.path.findIndex((p) => typeof p === "number");
+                      if (d.path[0] === "output" && d.path[1] === "push") {
+                        set(["output", "push"], v === undefined ? null : { hf_repo: v, private: true });
+                      } else if (v === undefined && idx > 0) {
+                        // Clearing the only file of a list removes the list (e.g. no eval file).
+                        set(d.path.slice(0, idx), undefined);
+                      } else set(d.path, v);
+                    }}
+                  />
+                ))}
+              </div>
+            </Section>
           ))}
         </div>
-        <div className="editor">
-          <textarea aria-label="Job YAML" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
-          <div className={`issues ${parsed.issues.length === 0 ? "ok" : ""}`} aria-live="polite">
+        <div className="flex flex-col gap-2 lg:sticky lg:top-3">
+          <Label htmlFor="job-yaml">Job YAML</Label>
+          <Textarea id="job-yaml" spellCheck={false} className="min-h-[560px] font-mono text-xs md:text-xs" value={text} onChange={(e) => setText(e.target.value)} />
+          <Notice tone={parsed.issues.length === 0 ? "ok" : "error"} role="status">
             {parsed.issues.length === 0 ? (
-              <span>Valid against the job contract (schema_version 1).</span>
+              "Valid against the job contract (schema_version 1)."
             ) : (
-              <ul>
+              <ul className="list-disc pl-5">
                 {parsed.issues.map((i, n) => (
                   <li key={n}>
-                    {i.line !== undefined && <span className="muted">line {i.line}: </span>}
+                    {i.line !== undefined && <Muted>line {i.line}: </Muted>}
                     <code>{i.path}</code> {i.message}
                   </li>
                 ))}
               </ul>
             )}
-            <div className="muted small">Relative paths resolve against {workdir || "the snek-tune working directory"} (Settings).</div>
-          </div>
+          </Notice>
+          <Muted>Relative paths resolve against {workdir || "the snek-tune working directory"} (Settings).</Muted>
         </div>
       </div>
       {live && session && <RunView state={live} title={`${live.name ?? jobName(value)}`} onCancel={() => api.cancelJob(session).catch((e) => setErr(errorText(e)))} />}
-    </div>
+    </Page>
   );
 }

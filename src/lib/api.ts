@@ -98,6 +98,20 @@ export interface RegistryRun {
   session: string | null;
 }
 
+export interface ArtifactInfo {
+  id: number;
+  session: string;
+  cli_run_id: string | null;
+  kind: string;
+  path: string | null;
+  url: string | null;
+  created_at: number;
+  job_name: string;
+  run_session: string;
+  exists: boolean;
+  size: number | null;
+}
+
 export interface MergeInput {
   session: string;
   adapter: string;
@@ -111,6 +125,7 @@ export interface Settings {
   workdir: string;
   resolved_workdir: string;
   data_dir: string;
+  hf_token_set: boolean;
 }
 
 export interface About {
@@ -140,6 +155,9 @@ export const api = {
   registry: () => invoke<RegistryRun[]>("registry_runs"),
   attach: (runId: string) => invoke<string>("attach_run", { runId }),
   merge: (input: MergeInput) => invoke<string>("merge_adapter", { input }),
+  push: (session: string) => invoke<string>("push_run", { session }),
+  artifacts: () => invoke<ArtifactInfo[]>("list_artifacts"),
+  setHfToken: (token: string) => invoke<void>("set_hf_token", { token }),
   deleteRun: (session: string) => invoke<void>("delete_run", { session }),
   onRunner: (fn: (p: RunnerPayload) => void): Promise<UnlistenFn> => listen<RunnerPayload>("runner", (e) => fn(e.payload)),
 };

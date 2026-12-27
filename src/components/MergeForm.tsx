@@ -3,7 +3,9 @@
 // Merges a LoRA adapter into its base with `snek-tune merge`.
 
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { api, errorText } from "../lib/api";
+import { Muted, Notice, Row, Section, TextField } from "./common";
 
 interface Props {
   session: string;
@@ -27,29 +29,22 @@ export function MergeForm({ session, adapter, onStarted, onClose }: Props) {
       .finally(() => setBusy(false));
   };
   return (
-    <section className="card">
-      <h3>Merge adapter</h3>
-      <div className="small muted">
-        <code>{adapter}</code>
+    <Section title="Merge adapter">
+      <code className="text-xs break-all">{adapter}</code>
+      <div className="grid gap-3 md:grid-cols-2">
+        <TextField label="Output directory" value={out} placeholder="merged/ in the run directory" onChange={(e) => setOut(e.target.value)} />
+        <TextField label="Base model" value={base} placeholder="the adapter's own base" onChange={(e) => setBase(e.target.value)} />
       </div>
-      <div className="form-grid">
-        <label>
-          Output directory
-          <input aria-label="Output directory" value={out} placeholder="merged/ in the run directory" onChange={(e) => setOut(e.target.value)} />
-        </label>
-        <label>
-          Base model
-          <input aria-label="Base model" value={base} placeholder="the adapter's own base" onChange={(e) => setBase(e.target.value)} />
-        </label>
-      </div>
-      <div className="small muted">The merged model is a full copy of the base in 32-bit floats; make sure the disk has room for it.</div>
-      {err && <div className="alert alert-error">{err}</div>}
-      <div className="row">
-        <button className="primary" onClick={start} disabled={busy}>
+      <Muted>The merged model is a full copy of the base in 32-bit floats; make sure the disk has room for it.</Muted>
+      {err && <Notice tone="error">{err}</Notice>}
+      <Row>
+        <Button onClick={start} disabled={busy}>
           Start merge
-        </button>
-        <button onClick={onClose}>Close</button>
-      </div>
-    </section>
+        </Button>
+        <Button variant="outline" onClick={onClose}>
+          Close
+        </Button>
+      </Row>
+    </Section>
   );
 }

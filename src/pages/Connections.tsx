@@ -4,6 +4,8 @@
 // Only metadata goes to SQLite; secret fields go to the OS keychain through the backend.
 
 import { useCallback, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { ConfirmButton, KeyValues, Muted, Notice, Page, Row, Section, SelectField, StateBadge, TextField } from "../components/common";
 import { api, bytes, errorText, type Connection, type Health, type Kind } from "../lib/api";
 
 interface FieldDef {
@@ -49,11 +51,13 @@ export const FIELDS: Record<Exclude<Kind, "local">, FieldDef[]> = {
 const KIND_LABEL: Record<Kind, string> = { local: "This machine", ssh: "SSH host", modal: "Modal", runpod: "RunPod" };
 
 export function HealthBadge({ health, busy }: { health?: Health; busy?: boolean }) {
-  if (busy) return <span className="badge badge-running">checking…</span>;
-  if (!health) return <span className="badge">not checked</span>;
-  const label = { ok: "ok", warning: "warning", error: "error", not_configured: "not configured" }[health.state];
-  return <span className={`badge health-${health.state}`}>{label}</span>;
+  if (busy) return <StateBadge state="running">checking…</StateBadge>;
+  if (!health) return <StateBadge state="unknown">not checked</StateBadge>;
+  return <StateBadge state={health.state}>{health.state.replace("_", " ")}</StateBadge>;
 }
+
+/** Backend choice "none": the contract's default applies. */
+const DEFAULT = "default";
 
 function LocalCard() {
   const [health, setHealth] = useState<Health>();
@@ -71,57 +75,46 @@ function LocalCard() {
   useEffect(check, [check]);
   const info = health?.local;
   return (
-    <section className="card">
-      <div className="row">
-        <h3>This machine</h3>
-        <HealthBadge health={health} busy={busy} />
-        <span className="spacer" />
-        <button onClick={check} disabled={busy}>
-          Re-check
-        </button>
-      </div>
-      {err && <div className="alert alert-error">{err}</div>}
+    <Section
+      title="This machine"
+      extra={
+        <>
+          <HealthBadge health={health} busy={busy} />
+          <span className="flex-1" />
+          <Button variant="outline" onClick={check} disabled={busy}>
+            Re-check
+          </Button>
+        </>
+      }
+    >
+      {err && <Notice tone="error">{err}</Notice>}
       {health && <p>{health.message}</p>}
       {info && (
-        <dl className="kv">
-          <dt>OS</dt>
-          <dd>
-            {info.os_version || info.os} ({info.arch}){info.hostname ? `, ${info.hostname}` : ""}
-          </dd>
-          <dt>CPU</dt>
-          <dd>
-            {info.cpu_brand}, {info.cpu_cores} cores
-          </dd>
-          <dt>Memory</dt>
-          <dd>
-            {bytes(info.memory_total)} total, {bytes(info.memory_available)} available
-          </dd>
-          <dt>Disk</dt>
-          <dd>
-            {bytes(info.disk_free)} free of {bytes(info.disk_total)} ({info.disk_path})
-          </dd>
-          <dt>Backend</dt>
-          <dd>
-            <b>{info.backend.toUpperCase()}</b>
-            {info.backend === "mps" && " (Apple Silicon, PyTorch MPS)"}
-            {info.backend === "cpu" && " (no CUDA GPU or Apple Silicon found)"}
-          </dd>
-          <dt>GPU</dt>
-          <dd>
-            {info.gpus.length === 0
-              ? "none"
-              : info.gpus.map((g) => `${g.name}${g.memory_mb ? `, ${bytes(g.memory_mb * 1024 * 1024)}` : ""}${g.driver ? `, driver ${g.driver}` : ""}`).join("; ")}
-          </dd>
-        </dl>
+        <KeyValues
+          items={[
+            ["OS", `${info.os_version || info.os} (${info.arch})${info.hostname ? `, ${info.hostname}` : ""}`],
+            ["CPU", `${info.cpu_brand}, ${info.cpu_cores} cores`],
+            ["Memory", `${bytes(info.memory_total)} total, ${bytes(info.memory_available)} available`],
+            ["Disk", `${bytes(info.disk_free)} free of ${bytes(info.disk_total)} (${info.disk_path})`],
+            [
+              "Backend",
+              `${info.backend.toUpperCase()}${info.backend === "mps" ? " (Apple Silicon, PyTorch MPS)" : info.backend === "cpu" ? " (no CUDA GPU or Apple Silicon found)" : ""}`,
+            ],
+            [
+              "GPU",
+              info.gpus.map((g) => `${g.name}${g.memory_mb ? `, ${bytes(g.memory_mb * 1024 * 1024)}` : ""}${g.driver ? `, driver ${g.driver}` : ""}`).join("; ") || "none",
+            ],
+          ]}
+        />
       )}
       {health && health.details.length > 0 && (
-        <ul className="small muted">
+        <ul className="list-disc pl-5 text-xs text-muted-foreground">
           {health.details.map((d) => (
             <li key={d}>{d}</li>
           ))}
         </ul>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -159,68 +152,54 @@ function ConnectionForm({ initial, onSaved, onCancel }: { initial: FormState; on
       .catch((e) => setErr(errorText(e)))
       .finally(() => setBusy(false));
   };
+  const setValue = (key: string, v: string) => setF((o) => ({ ...o, values: { ...o.values, [key]: v } }));
   return (
-    <section className="card">
-      <h3>{f.id ? "Edit connection" : "New connection"}</h3>
-      <div className="form-grid">
-        <label>
-          Kind
-          <select
-            value={f.kind}
-            disabled={!!f.id}
-            onChange={(e) => setF(emptyForm(e.target.value as FormState["kind"]))}
-            aria-label="Kind"
-          >
-            <option value="ssh">SSH host</option>
-            <option value="modal">Modal</option>
-            <option value="runpod">RunPod</option>
-          </select>
-        </label>
-        <label>
-          Name
-          <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="my-gpu-box" aria-label="Name" />
-        </label>
+    <Section title={f.id ? "Edit connection" : `New ${KIND_LABEL[f.kind]} connection`}>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <TextField label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="my-gpu-box" />
         {defs.map((d) => {
           const stored = d.secret && f.storedSecrets.includes(d.key) && !f.clear.includes(d.key);
+          const value = f.values[d.key] ?? "";
+          if (d.type === "select")
+            return (
+              <SelectField
+                key={d.key}
+                label={d.label}
+                value={value || DEFAULT}
+                options={[DEFAULT, ...d.options!].map((o) => ({ value: o, label: o }))}
+                onChange={(v) => setValue(d.key, v === DEFAULT ? "" : v)}
+              />
+            );
           return (
-            <label key={d.key}>
-              {d.label}
-              {d.secret && <span className="muted small"> (OS keychain)</span>}
-              {d.type === "select" ? (
-                <select value={f.values[d.key] ?? ""} onChange={(e) => setF({ ...f, values: { ...f.values, [d.key]: e.target.value } })}>
-                  <option value="">default</option>
-                  {d.options!.map((o) => (
-                    <option key={o}>{o}</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  aria-label={d.label}
-                  type={d.secret ? "password" : d.type === "number" ? "number" : "text"}
-                  autoComplete="off"
-                  value={f.values[d.key] ?? ""}
-                  placeholder={stored ? "stored; type to replace" : d.placeholder}
-                  onChange={(e) => setF({ ...f, values: { ...f.values, [d.key]: e.target.value } })}
-                />
-              )}
+            <div key={d.key} className="flex flex-col items-start gap-1">
+              <TextField
+                label={d.label}
+                type={d.secret ? "password" : d.type === "number" ? "number" : "text"}
+                autoComplete="off"
+                value={value}
+                placeholder={stored ? "stored; type to replace" : d.placeholder}
+                onChange={(e) => setValue(d.key, e.target.value)}
+                description={d.secret ? "Kept in the OS keychain." : d.help}
+              />
               {stored && (
-                <button type="button" className="link small" onClick={() => setF({ ...f, clear: [...f.clear, d.key] })}>
-                  remove stored {d.label.toLowerCase()}
-                </button>
+                <Button variant="link" size="xs" className="px-0" onClick={() => setF({ ...f, clear: [...f.clear, d.key] })}>
+                  Remove stored {d.label.toLowerCase()}
+                </Button>
               )}
-              {d.help && <span className="muted small">{d.help}</span>}
-            </label>
+            </div>
           );
         })}
       </div>
-      {err && <div className="alert alert-error">{err}</div>}
-      <div className="row">
-        <button className="primary" onClick={save} disabled={busy || f.name.trim() === ""}>
+      {err && <Notice tone="error">{err}</Notice>}
+      <Row>
+        <Button onClick={save} disabled={busy || f.name.trim() === ""}>
           Save
-        </button>
-        <button onClick={onCancel}>Cancel</button>
-      </div>
-    </section>
+        </Button>
+        <Button variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+      </Row>
+    </Section>
   );
 }
 
@@ -259,7 +238,6 @@ export function ConnectionsPage({ onChanged }: { onChanged?: () => void }) {
     });
 
   const remove = (c: Connection) => {
-    if (!window.confirm(`Delete connection "${c.name}" and its keychain secrets?`)) return;
     api
       .deleteConnection(c.id)
       .then(() => {
@@ -269,43 +247,56 @@ export function ConnectionsPage({ onChanged }: { onChanged?: () => void }) {
       .catch((e) => setErr(errorText(e)));
   };
 
+  const TONE = { ok: "ok", warning: "warning", error: "error", not_configured: "warning" } as const;
   return (
-    <div className="page">
-      <h1>Connections</h1>
+    <Page title="Connections">
       <LocalCard />
-      {err && <div className="alert alert-error">{err}</div>}
+      {err && <Notice tone="error">{err}</Notice>}
       {list.map((c) => (
-        <section className="card" key={c.id}>
-          <div className="row">
-            <h3>{c.name}</h3>
-            <span className="muted">{KIND_LABEL[c.kind]}</span>
-            <HealthBadge health={health[c.id]} busy={busy[c.id]} />
-            <span className="spacer" />
-            <button onClick={() => check(c.id)} disabled={busy[c.id]}>
-              Check
-            </button>
-            <button onClick={() => edit(c)}>Edit</button>
-            <button className="danger" onClick={() => remove(c)}>
-              Delete
-            </button>
-          </div>
-          <div className="small muted">
+        <Section
+          key={c.id}
+          title={c.name}
+          extra={
+            <>
+              <Muted>{KIND_LABEL[c.kind]}</Muted>
+              <HealthBadge health={health[c.id]} busy={busy[c.id]} />
+              <span className="flex-1" />
+              <Button variant="outline" onClick={() => check(c.id)} disabled={busy[c.id]} aria-label={`Check ${c.name}`}>
+                Check
+              </Button>
+              <Button variant="outline" onClick={() => edit(c)} aria-label={`Edit ${c.name}`}>
+                Edit
+              </Button>
+              <ConfirmButton
+                destructive
+                aria-label={`Delete ${c.name}`}
+                title={`Delete ${c.name}?`}
+                description={`This deletes the connection "${c.name}" and its keychain secrets.`}
+                action="Delete connection"
+                onConfirm={() => remove(c)}
+              >
+                Delete
+              </ConfirmButton>
+            </>
+          }
+        >
+          <Muted>
             {Object.entries(c.config)
               .map(([k, v]) => `${k}: ${v}`)
               .join(" · ") || "no settings"}
             {c.secret_keys.length > 0 && ` · keychain: ${c.secret_keys.join(", ")}`}
-          </div>
+          </Muted>
           {health[c.id] && (
-            <div className={`alert health-alert-${health[c.id].state}`}>
+            <Notice tone={TONE[health[c.id].state]}>
               {health[c.id].message}
               {health[c.id].details.map((d) => (
-                <div key={d} className="small">
+                <div key={d} className="text-xs text-muted-foreground">
                   {d}
                 </div>
               ))}
-            </div>
+            </Notice>
           )}
-        </section>
+        </Section>
       ))}
       {form ? (
         <ConnectionForm
@@ -319,12 +310,18 @@ export function ConnectionsPage({ onChanged }: { onChanged?: () => void }) {
           }}
         />
       ) : (
-        <div className="row">
-          <button onClick={() => setForm(emptyForm("ssh"))}>Add SSH host</button>
-          <button onClick={() => setForm(emptyForm("modal"))}>Add Modal</button>
-          <button onClick={() => setForm(emptyForm("runpod"))}>Add RunPod</button>
-        </div>
+        <Row>
+          <Button variant="outline" onClick={() => setForm(emptyForm("ssh"))}>
+            Add SSH host
+          </Button>
+          <Button variant="outline" onClick={() => setForm(emptyForm("modal"))}>
+            Add Modal
+          </Button>
+          <Button variant="outline" onClick={() => setForm(emptyForm("runpod"))}>
+            Add RunPod
+          </Button>
+        </Row>
       )}
-    </div>
+    </Page>
   );
 }
