@@ -82,7 +82,7 @@ describe("targetFor", () => {
       kind: "ssh",
       config: { host: "gpu", port: "2222", user: "me", identity_file: "~/.ssh/id", api_key: "nope", workdir: "" },
     });
-    expect(t).toEqual({ kind: "ssh", host: "gpu", port: 2222, user: "me" });
+    expect(t).toEqual({ kind: "ssh", host: "gpu", port: 2222, user: "me", identity: "~/.ssh/id" });
   });
 
   it("builds local and provider targets", () => {

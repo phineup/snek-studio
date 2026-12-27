@@ -444,8 +444,21 @@
             }
           ],
           "default": null,
-          "description": "Python or uv command on the remote host.",
+          "description": "Python command on the remote host that has snek-tune installed; the suite runs as `<python> -m snek_tune`. Null: the synced suite runs with uv (installed with pip when missing).",
           "title": "Python"
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Private key file for ssh -i; null: ssh config/agent.",
+          "title": "Identity"
         }
       },
       "required": [

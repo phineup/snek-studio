@@ -256,14 +256,23 @@ export interface ConnectionLike {
   config?: Record<string, unknown>;
 }
 
-/** Job-contract target fields per kind (schema_version 1); anything else stays in the app. */
-export const TARGET_FIELDS: Record<string, string[]> = {
-  local: ["device"],
-  ssh: ["host", "user", "port", "workdir", "python"],
-  modal: ["gpu", "app", "timeout_minutes"],
-  runpod: ["gpu_type", "cloud", "volume_gb"],
-};
+const TARGET_DEFS = UNIONS.find((u) => u.field === "target")!.defs;
+
+/** Job-contract target fields of a kind, read from the schema; anything else stays in the app. */
+export function targetFields(kind: string): string[] {
+  const defs = jobSchema.$defs as unknown as Record<string, { properties: Record<string, unknown> }>;
+  return Object.keys(defs[TARGET_DEFS[kind]]?.properties ?? {}).filter((k) => k !== "kind");
+}
 const INTEGER_FIELDS = new Set(["port", "volume_gb", "timeout_minutes"]);
+/** App settings whose contract field has another name. */
+const CONFIG_KEY: Record<string, string> = { identity: "identity_file" };
+
+/** The Hugging Face repo a job pushes to, or null. */
+export function pushTarget(yaml: string): { repo: string; private: boolean } | null {
+  const push = getAt(parseJob(yaml).value, ["output", "push"]);
+  const repo = getAt(push, ["hf_repo"]);
+  return typeof repo === "string" && repo !== "" ? { repo, private: getAt(push, ["private"]) !== false } : null;
+}
 
 /**
  * The `target` block for a connection: only the contract's non-secret fields (secrets go to the
@@ -275,8 +284,8 @@ export function targetFor(conn: ConnectionLike | null, keepDevice?: unknown): Re
     return typeof keepDevice === "string" && keepDevice !== "auto" ? { kind: "local", device: keepDevice } : { kind: "local" };
   }
   const t: Record<string, unknown> = { kind: conn.kind };
-  for (const k of TARGET_FIELDS[conn.kind] ?? []) {
-    const v = conn.config?.[k];
+  for (const k of targetFields(conn.kind)) {
+    const v = conn.config?.[CONFIG_KEY[k] ?? k];
     if (v === "" || v === null || v === undefined) continue;
     t[k] = INTEGER_FIELDS.has(k) ? Number(v) : v;
   }

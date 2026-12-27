@@ -1218,4 +1218,60 @@ mod tests {
         c.wait(&s);
         assert_eq!((exit_of(&got).status, exit_of(&got).code), (RunStatus::Cancelled, Some(4)));
     }
+
+    /// The real SSH target, with a fake `ssh` (`$SNEK_TUNE_SSH`) that runs commands on this machine.
+    /// `SNEK_TUNE_REAL_PYTHON` names a python that can import snek_tune.
+    #[test]
+    fn real_snek_tune_ssh_run_and_cancel() {
+        use std::os::unix::fs::PermissionsExt;
+        let var = |k: &str| std::env::var(k);
+        let (Ok(bin), Ok(base), Ok(python)) = (var("SNEK_TUNE_REAL"), var("SNEK_TUNE_REAL_BASE"), var("SNEK_TUNE_REAL_PYTHON")) else {
+            eprintln!("SNEK_TUNE_REAL, SNEK_TUNE_REAL_BASE and SNEK_TUNE_REAL_PYTHON not set; skipping");
+            return;
+        };
+        let (c, dir) = core("0");
+        c.set_cli(&bin).unwrap();
+        write_data(dir.path());
+        let ssh = dir.path().join("fake-ssh");
+        let script = "#!/bin/bash\nwhile [ $# -gt 0 ]; do case \"$1\" in -o|-p|-i|-l) shift 2;; -*) shift;; *) break;; esac; done\nshift\nexec /bin/bash -c \"$*\"\n";
+        std::fs::write(&ssh, script).unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        set_env(&c, &[("SNEK_TUNE_SSH", ssh.to_str().unwrap()), ("SNEK_TUNE_NO_KEYCHAIN", "1"), ("HF_HUB_OFFLINE", "1")]);
+        let workdir = dir.path().join("remote");
+        let conn = c
+            .save_connection(ConnectionInput {
+                id: None,
+                kind: "ssh".into(),
+                name: "box".into(),
+                config: json!({"host": "gpu.box"}),
+                secrets: Default::default(),
+                clear_secrets: vec![],
+            })
+            .unwrap();
+        let yaml = |steps: u32| {
+            format!(
+                "name: studio-ssh\nbase: {{source: hf, id: \"{base}\"}}\nmethod: {{kind: lora, rank: 4}}\n\
+                 data: {{train: [{{path: data/train.jsonl}}]}}\n\
+                 train: {{max_steps: {steps}, seq_len: 64, batch_tokens: 128, log_every: 1}}\n\
+                 target: {{kind: ssh, host: gpu.box, workdir: \"{}\", python: \"{python}\"}}\n",
+                workdir.display()
+            )
+        };
+        let (s, got) = run(&c, &yaml(5), Some(conn.id.clone()));
+        c.wait(&s);
+        assert_eq!(exit_of(&got).status, RunStatus::Succeeded, "{got:?}");
+        let sum = Summary::of(&rec(&c, &s));
+        assert_eq!((sum.target.as_deref(), sum.step), (Some("ssh"), Some(5)));
+        assert!(c.artifacts().unwrap().iter().any(|a| a.record.kind == "adapter" && a.exists), "adapter was downloaded");
+
+        let (s, got) = run(&c, &yaml(100_000), Some(conn.id));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Summary::of(&rec(&c, &s)).step.is_none() {
+            assert!(Instant::now() < deadline, "{got:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        c.cancel(&s).unwrap();
+        c.wait(&s);
+        assert_eq!(exit_of(&got).status, RunStatus::Cancelled, "{:?}", exit_of(&got));
+    }
 }

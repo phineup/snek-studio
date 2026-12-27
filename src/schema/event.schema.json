@@ -609,6 +609,19 @@
           ],
           "default": null,
           "title": "Device"
+        },
+        "resumed_from": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Checkpoint step when the run was resumed.",
+          "title": "Resumed From"
         }
       },
       "required": [
@@ -655,9 +668,22 @@
           "type": "string"
         },
         "name": {
-          "description": "load-base, load-data, train, save, merge, ...",
+          "description": "load-base, load-data, train, save, merge, eval, push, sync-up, sync-down, ...",
           "title": "Name",
           "type": "string"
+        },
+        "total_steps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set on the train stage: optimizer steps of the run.",
+          "title": "Total Steps"
         }
       },
       "required": [
@@ -833,6 +859,97 @@
       "title": "Status",
       "type": "object"
     },
+    "TargetHealth": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "target",
+          "default": "target",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "description": "Target name: the kind, or the name in the targets file.",
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "local",
+            "ssh",
+            "modal",
+            "runpod"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "info": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Info",
+          "type": "object"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "name",
+        "kind",
+        "ok",
+        "detail",
+        "info"
+      ],
+      "title": "TargetHealth",
+      "type": "object"
+    },
     "Validation": {
       "properties": {
         "schema_version": {
@@ -924,6 +1041,7 @@
       "run.started": "#/$defs/RunStarted",
       "stage": "#/$defs/Stage",
       "status": "#/$defs/Status",
+      "target": "#/$defs/TargetHealth",
       "validation": "#/$defs/Validation"
     },
     "propertyName": "type"
@@ -961,6 +1079,9 @@
     },
     {
       "$ref": "#/$defs/Status"
+    },
+    {
+      "$ref": "#/$defs/TargetHealth"
     }
   ]
 }

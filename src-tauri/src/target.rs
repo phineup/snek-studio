@@ -52,7 +52,7 @@ impl Kind {
         }
     }
     /// Non-secret config fields stored as metadata. They match the job contract's
-    /// `target.<kind>` fields; `identity_file` is app-only (used for the SSH health check).
+    /// `target.<kind>` fields; `identity_file` is the contract's `identity`.
     pub fn config_fields(self) -> &'static [&'static str] {
         match self {
             Kind::Local => &[],
@@ -268,14 +268,17 @@ impl SshConfig {
         }
     }
 
-    /// Remote shell command that reports the suite version, or `snek-tune-missing`, and
+    /// Remote shell command that reports the suite version or what is missing, and
     /// `workdir-missing` when the configured workdir does not exist.
     pub fn probe_command(&self) -> String {
+        // Without a python setting snek-tune syncs itself and runs with uv, so the host needs only
+        // Python or uv. The setting is a command (`uv run python`), so it is not quoted.
         let suite = if self.python.is_empty() {
-            "snek-tune --version 2>/dev/null || echo snek-tune-missing".to_string()
+            "{ command -v uv || command -v python3; } >/dev/null || echo python-missing".to_string()
         } else {
-            format!("{} -m snek_tune --version 2>/dev/null || echo snek-tune-missing", sh_quote(&self.python))
+            format!("{} -m snek_tune --version 2>/dev/null || echo snek-tune-missing", self.python)
         };
+        let suite = format!("{suite}; command -v rsync >/dev/null || echo rsync-missing");
         if self.workdir.is_empty() {
             suite
         } else {
@@ -346,12 +349,14 @@ impl Target for SshTarget {
             Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 let mut problems = Vec::new();
+                if text.contains("rsync-missing") {
+                    problems.push("rsync is not installed on the host".to_string());
+                }
+                if text.contains("python-missing") {
+                    problems.push("the host has neither uv nor python3".to_string());
+                }
                 if text.contains("snek-tune-missing") {
-                    problems.push(if c.python.is_empty() {
-                        "snek-tune is not on the remote PATH yet".to_string()
-                    } else {
-                        format!("`{} -m snek_tune` does not run on the host", c.python)
-                    });
+                    problems.push(format!("`{} -m snek_tune` does not run on the host", c.python));
                 } else if let Some(v) = text.lines().find(|l| l.contains("snek-tune")) {
                     h.details.push(format!("remote {}", v.trim()));
                 }
@@ -586,11 +591,14 @@ mod tests {
         let a = c.ssh_args("true");
         assert!(a.contains(&"BatchMode=yes".to_string()));
         assert_eq!(&a[a.len() - 2..], ["me@gpu.lan", "true"]);
-        assert_eq!(c.probe_command(), "snek-tune --version 2>/dev/null || echo snek-tune-missing");
-        let c = SshConfig::from_value(&json!({"host": "h", "python": "/opt/py env/bin/python", "workdir": "~/snek's"}));
         assert_eq!(
             c.probe_command(),
-            r"'/opt/py env/bin/python' -m snek_tune --version 2>/dev/null || echo snek-tune-missing; test -d ~/'snek'\''s' || echo workdir-missing"
+            "{ command -v uv || command -v python3; } >/dev/null || echo python-missing; command -v rsync >/dev/null || echo rsync-missing"
+        );
+        let c = SshConfig::from_value(&json!({"host": "h", "python": "uv run python", "workdir": "~/snek's"}));
+        assert_eq!(
+            c.probe_command(),
+            r"uv run python -m snek_tune --version 2>/dev/null || echo snek-tune-missing; command -v rsync >/dev/null || echo rsync-missing; test -d ~/'snek'\''s' || echo workdir-missing"
         );
         let t = SshTarget { cli: "snek-tune".into(), config: SshConfig::from_value(&json!({})) };
         assert_eq!(t.config.port, 22);

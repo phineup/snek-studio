@@ -23,12 +23,12 @@ export const FIELDS: Record<Exclude<Kind, "local">, FieldDef[]> = {
     { key: "user", label: "User", placeholder: "ubuntu" },
     { key: "port", label: "Port", type: "number", placeholder: "22" },
     { key: "workdir", label: "Remote workdir", placeholder: "~/snek-tune" },
-    { key: "python", label: "Remote python / uv", placeholder: "uv run" },
+    { key: "python", label: "Remote python command", placeholder: "empty: sync and use uv" },
     {
       key: "identity_file",
-      label: "Identity file (app only)",
+      label: "Identity file",
       placeholder: "~/.ssh/id_ed25519",
-      help: "Used for the health check. Passphrases stay in ssh-agent; the app never stores SSH passwords.",
+      help: "Private key for ssh -i; empty uses the ssh config and agent. Passphrases stay in ssh-agent; the app never stores SSH passwords.",
     },
   ],
   modal: [

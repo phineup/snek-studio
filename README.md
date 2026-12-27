@@ -17,8 +17,9 @@ fine-tuning jobs on this machine and on remote GPUs (SSH, Modal, RunPod).
   Settings.
 - Tests: `npm test`, `npm run typecheck`, `cd src-tauri && cargo test`. With
   `SNEK_TUNE_REAL=<path to snek-tune>` the Rust tests also run the real `validate` and `plan`; with
-  `SNEK_TUNE_REAL_BASE=<tiny base model>` as well they train it on the CPU, reattach to the run after
-  an app restart, merge it and cancel a second run (about 20 seconds).
+  `SNEK_TUNE_REAL_BASE=<directory of a tiny base model, files not symlinks>` as well they train it on the CPU, reattach to the run after
+  an app restart, merge it and cancel a second run (about 20 seconds). With
+  `SNEK_TUNE_REAL_PYTHON` too, a test runs the SSH target through a fake `ssh` on this machine.
 - Training runs are detached from the app. Their output is in `<app data>/runs/`, and the app finds
   them again through `snek-tune status` and `snek-tune logs --follow` (`src-tauri/src/sessions.rs`).
 - The job and event schemas in `src/schema/` are copies of `snek-tune/schemas/`; refresh them by
