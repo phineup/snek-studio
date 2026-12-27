@@ -425,7 +425,6 @@ pub fn spawn_tailed(spec: &CommandSpec, stdout: &Path, stderr: &Path, sink: Sink
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn collect() -> (Sink, Arc<Mutex<Vec<RunnerItem>>>) {
         let items = Arc::new(Mutex::new(Vec::new()));
@@ -435,8 +434,15 @@ mod tests {
 
     fn script(dir: &tempfile::TempDir, body: &str) -> PathBuf {
         let p = dir.path().join("tool.sh");
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by a child process: a write handle in this process can leak into a program that
+        // another test starts at that moment, and Linux then refuses to run the script (ETXTBSY).
+        let ok = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$2" > "$1" && chmod 755 "$1""#, "sh"])
+            .arg(&p)
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status()
+            .unwrap();
+        assert!(ok.success());
         p
     }
 
