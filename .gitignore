@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Phineup. All rights reserved. Proprietary; see LICENSE.
+node_modules/
+dist/
+target/
+src-tauri/target/
+src-tauri/gen/
+coverage/
+*.log
+.DS_Store
+.claude/settings.local.json

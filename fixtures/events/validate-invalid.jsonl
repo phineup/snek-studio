@@ -1,0 +1,1 @@
+{"schema_version":1,"run_id":null,"ts":"2026-12-28T09:58:00.000Z","type":"validation","ok":false,"job":"job.yaml","errors":[{"path":"data.train.0.path","message":"file not found: data/xl/train.jsonl"}]}

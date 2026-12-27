@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Copyright (c) 2026 Phineup. All rights reserved. Proprietary; see LICENSE. Permissions for the main and About windows.",
+  "windows": ["main", "about"],
+  "permissions": ["core:default"]
+}

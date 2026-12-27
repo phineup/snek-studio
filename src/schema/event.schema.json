@@ -1,0 +1,966 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/phineup/snek-tune/schemas/event.schema.json",
+  "title": "snek-tune event",
+  "description": "One JSON-lines event. schema_version 1. Consumers MUST ignore unknown fields and unknown event types. run_id is null only for results that belong to no run.",
+  "$defs": {
+    "Artifact": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "artifact",
+          "default": "artifact",
+          "title": "Type",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "adapter",
+            "model",
+            "merged-model",
+            "model-card",
+            "checkpoint"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "kind",
+        "path",
+        "url"
+      ],
+      "title": "Artifact",
+      "type": "object"
+    },
+    "Checkpoint": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "checkpoint",
+          "default": "checkpoint",
+          "title": "Type",
+          "type": "string"
+        },
+        "step": {
+          "title": "Step",
+          "type": "integer"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "step",
+        "path"
+      ],
+      "title": "Checkpoint",
+      "type": "object"
+    },
+    "Eval": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "eval",
+          "default": "eval",
+          "title": "Type",
+          "type": "string"
+        },
+        "suite": {
+          "title": "Suite",
+          "type": "string"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Metrics",
+          "type": "object"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "suite",
+        "metrics",
+        "step"
+      ],
+      "title": "Eval",
+      "type": "object"
+    },
+    "Log": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "log",
+          "default": "log",
+          "title": "Type",
+          "type": "string"
+        },
+        "level": {
+          "default": "info",
+          "enum": [
+            "debug",
+            "info",
+            "warning",
+            "error"
+          ],
+          "title": "Level",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "level",
+        "message"
+      ],
+      "title": "Log",
+      "type": "object"
+    },
+    "Memory": {
+      "properties": {
+        "weights": {
+          "description": "Bytes for base weights.",
+          "title": "Weights",
+          "type": "integer"
+        },
+        "trainable_state": {
+          "description": "Bytes for trainable weights, grads and AdamW state.",
+          "title": "Trainable State",
+          "type": "integer"
+        },
+        "activations": {
+          "description": "Bytes for activations and logits of one micro-batch.",
+          "title": "Activations",
+          "type": "integer"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "weights",
+        "trainable_state",
+        "activations",
+        "total"
+      ],
+      "title": "Memory",
+      "type": "object"
+    },
+    "Metric": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "metric",
+          "default": "metric",
+          "title": "Type",
+          "type": "string"
+        },
+        "step": {
+          "title": "Step",
+          "type": "integer"
+        },
+        "name": {
+          "description": "train/loss, train/lr, train/grad_norm, train/tokens_per_sec, eval/loss, ...",
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "step",
+        "name",
+        "value"
+      ],
+      "title": "Metric",
+      "type": "object"
+    },
+    "Plan": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "plan",
+          "default": "plan",
+          "title": "Type",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "device": {
+          "title": "Device",
+          "type": "string"
+        },
+        "params": {
+          "title": "Params",
+          "type": "integer"
+        },
+        "params_source": {
+          "description": "job, safetensors, hub or config.",
+          "title": "Params Source",
+          "type": "string"
+        },
+        "trainable_params": {
+          "title": "Trainable Params",
+          "type": "integer"
+        },
+        "tokens_per_epoch": {
+          "title": "Tokens Per Epoch",
+          "type": "integer"
+        },
+        "tokens": {
+          "description": "Tokens processed in the whole run.",
+          "title": "Tokens",
+          "type": "integer"
+        },
+        "steps": {
+          "title": "Steps",
+          "type": "integer"
+        },
+        "micro_batch": {
+          "title": "Micro Batch",
+          "type": "integer"
+        },
+        "grad_accum": {
+          "title": "Grad Accum",
+          "type": "integer"
+        },
+        "memory": {
+          "$ref": "#/$defs/Memory"
+        },
+        "device_memory": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Usable bytes on the device, null when unknown.",
+          "title": "Device Memory"
+        },
+        "fits": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fits"
+        },
+        "flops": {
+          "title": "Flops",
+          "type": "number"
+        },
+        "seconds": {
+          "title": "Seconds",
+          "type": "number"
+        },
+        "cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cost Usd"
+        },
+        "assumptions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "target",
+        "device",
+        "params",
+        "params_source",
+        "trainable_params",
+        "tokens_per_epoch",
+        "tokens",
+        "steps",
+        "micro_batch",
+        "grad_accum",
+        "memory",
+        "device_memory",
+        "fits",
+        "flops",
+        "seconds",
+        "cost_usd",
+        "assumptions"
+      ],
+      "title": "Plan",
+      "type": "object"
+    },
+    "RunFinished": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "run.finished",
+          "default": "run.finished",
+          "title": "Type",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "status",
+        "error"
+      ],
+      "title": "RunFinished",
+      "type": "object"
+    },
+    "RunStarted": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "run.started",
+          "default": "run.started",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "run_dir": {
+          "title": "Run Dir",
+          "type": "string"
+        },
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Device"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "name",
+        "target",
+        "run_dir",
+        "device"
+      ],
+      "title": "RunStarted",
+      "type": "object"
+    },
+    "Stage": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "stage",
+          "default": "stage",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "description": "load-base, load-data, train, save, merge, ...",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "name"
+      ],
+      "title": "Stage",
+      "type": "object"
+    },
+    "Status": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "status",
+          "default": "status",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "run_dir": {
+          "title": "Run Dir",
+          "type": "string"
+        },
+        "pid": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pid"
+        },
+        "created": {
+          "title": "Created",
+          "type": "string"
+        },
+        "started": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started"
+        },
+        "finished": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "total_steps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Steps"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "output_dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Dir"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "name",
+        "status",
+        "target",
+        "run_dir",
+        "pid",
+        "created",
+        "started",
+        "finished",
+        "step",
+        "total_steps",
+        "error",
+        "output_dir"
+      ],
+      "title": "Status",
+      "type": "object"
+    },
+    "Validation": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "ts": {
+          "description": "UTC, ISO 8601 with milliseconds and Z.",
+          "title": "Ts",
+          "type": "string"
+        },
+        "type": {
+          "const": "validation",
+          "default": "validation",
+          "title": "Type",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "job": {
+          "description": "Path of the validated job file.",
+          "title": "Job",
+          "type": "string"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ValidationIssue"
+          },
+          "title": "Errors",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "ts",
+        "type",
+        "ok",
+        "job",
+        "errors"
+      ],
+      "title": "Validation",
+      "type": "object"
+    },
+    "ValidationIssue": {
+      "properties": {
+        "path": {
+          "description": "Dotted location in the job, empty for the whole file.",
+          "title": "Path",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "message"
+      ],
+      "title": "ValidationIssue",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "artifact": "#/$defs/Artifact",
+      "checkpoint": "#/$defs/Checkpoint",
+      "eval": "#/$defs/Eval",
+      "log": "#/$defs/Log",
+      "metric": "#/$defs/Metric",
+      "plan": "#/$defs/Plan",
+      "run.finished": "#/$defs/RunFinished",
+      "run.started": "#/$defs/RunStarted",
+      "stage": "#/$defs/Stage",
+      "status": "#/$defs/Status",
+      "validation": "#/$defs/Validation"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RunStarted"
+    },
+    {
+      "$ref": "#/$defs/Stage"
+    },
+    {
+      "$ref": "#/$defs/Log"
+    },
+    {
+      "$ref": "#/$defs/Metric"
+    },
+    {
+      "$ref": "#/$defs/Checkpoint"
+    },
+    {
+      "$ref": "#/$defs/Eval"
+    },
+    {
+      "$ref": "#/$defs/Artifact"
+    },
+    {
+      "$ref": "#/$defs/RunFinished"
+    },
+    {
+      "$ref": "#/$defs/Validation"
+    },
+    {
+      "$ref": "#/$defs/Plan"
+    },
+    {
+      "$ref": "#/$defs/Status"
+    }
+  ]
+}

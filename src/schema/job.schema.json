@@ -1,0 +1,741 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/phineup/snek-tune/schemas/job.schema.json",
+  "title": "snek-tune job",
+  "description": "One fine-tune job (YAML or JSON). schema_version 1. Relative paths resolve against the working directory of snek-tune.",
+  "$defs": {
+    "Data": {
+      "additionalProperties": false,
+      "properties": {
+        "train": {
+          "items": {
+            "$ref": "#/$defs/TrainFile"
+          },
+          "minItems": 1,
+          "title": "Train",
+          "type": "array"
+        },
+        "eval": {
+          "items": {
+            "$ref": "#/$defs/EvalFile"
+          },
+          "title": "Eval",
+          "type": "array"
+        },
+        "template": {
+          "default": "base",
+          "description": "`base`: the base model's chat template; `snek`: the snek chat format.",
+          "enum": [
+            "base",
+            "snek"
+          ],
+          "title": "Template",
+          "type": "string"
+        }
+      },
+      "required": [
+        "train"
+      ],
+      "title": "Data",
+      "type": "object"
+    },
+    "EvalFile": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "license": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "License"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "EvalFile",
+      "type": "object"
+    },
+    "HfBase": {
+      "additionalProperties": false,
+      "description": "Any Hugging Face causal LM, by hub id or local HF-format directory.",
+      "properties": {
+        "source": {
+          "const": "hf",
+          "title": "Source",
+          "type": "string"
+        },
+        "id": {
+          "description": "Hub repo id, e.g. Qwen/Qwen2.5-Coder-1.5B-Instruct.",
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Branch, tag or commit on the hub.",
+          "title": "Revision"
+        },
+        "license": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Base license; looked up on the hub when null.",
+          "title": "License"
+        },
+        "params": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Parameter count hint for `plan`.",
+          "title": "Params"
+        }
+      },
+      "required": [
+        "source",
+        "id"
+      ],
+      "title": "HfBase",
+      "type": "object"
+    },
+    "LocalTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "local",
+          "title": "Kind",
+          "type": "string"
+        },
+        "device": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "cpu",
+            "mps",
+            "cuda"
+          ],
+          "title": "Device",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "LocalTarget",
+      "type": "object"
+    },
+    "Method": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "default": "lora",
+          "enum": [
+            "lora",
+            "qlora",
+            "full"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "rank": {
+          "default": 16,
+          "maximum": 4096,
+          "minimum": 1,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "alpha": {
+          "default": 32.0,
+          "exclusiveMinimum": 0,
+          "title": "Alpha",
+          "type": "number"
+        },
+        "dropout": {
+          "default": 0.0,
+          "exclusiveMaximum": 1.0,
+          "minimum": 0.0,
+          "title": "Dropout",
+          "type": "number"
+        },
+        "targets": {
+          "anyOf": [
+            {
+              "const": "all-linear",
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": "all-linear",
+          "description": "`all-linear` or a list of module names (q_proj, v_proj, ...).",
+          "title": "Targets"
+        },
+        "rslora": {
+          "default": false,
+          "title": "Rslora",
+          "type": "boolean"
+        },
+        "dora": {
+          "default": false,
+          "title": "Dora",
+          "type": "boolean"
+        }
+      },
+      "title": "Method",
+      "type": "object"
+    },
+    "ModalTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "modal",
+          "title": "Kind",
+          "type": "string"
+        },
+        "gpu": {
+          "default": "A100",
+          "description": "Modal GPU type, e.g. T4, L4, A10G, A100, H100.",
+          "minLength": 1,
+          "title": "Gpu",
+          "type": "string"
+        },
+        "app": {
+          "default": "snek-tune",
+          "minLength": 1,
+          "title": "App",
+          "type": "string"
+        },
+        "timeout_minutes": {
+          "default": 60,
+          "minimum": 1,
+          "title": "Timeout Minutes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "ModalTarget",
+      "type": "object"
+    },
+    "Output": {
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where final artifacts go; `<name>` and `<run-id>` are replaced. Null: the run directory.",
+          "title": "Dir"
+        },
+        "push": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Push"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "merge": {
+          "default": false,
+          "description": "Also write a merged full model after a LoRA run.",
+          "title": "Merge",
+          "type": "boolean"
+        }
+      },
+      "title": "Output",
+      "type": "object"
+    },
+    "Push": {
+      "additionalProperties": false,
+      "properties": {
+        "hf_repo": {
+          "minLength": 1,
+          "title": "Hf Repo",
+          "type": "string"
+        },
+        "private": {
+          "default": true,
+          "title": "Private",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hf_repo"
+      ],
+      "title": "Push",
+      "type": "object"
+    },
+    "RunpodTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "runpod",
+          "title": "Kind",
+          "type": "string"
+        },
+        "gpu_type": {
+          "default": "NVIDIA A100 80GB PCIe",
+          "minLength": 1,
+          "title": "Gpu Type",
+          "type": "string"
+        },
+        "cloud": {
+          "default": "community",
+          "enum": [
+            "secure",
+            "community"
+          ],
+          "title": "Cloud",
+          "type": "string"
+        },
+        "volume_gb": {
+          "default": 50,
+          "minimum": 1,
+          "title": "Volume Gb",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "RunpodTarget",
+      "type": "object"
+    },
+    "SnekBase": {
+      "additionalProperties": false,
+      "description": "A snek checkpoint exported with `snek-export hf` (config.json + safetensors, Llama/Qwen3 layout).",
+      "properties": {
+        "source": {
+          "const": "snek",
+          "title": "Source",
+          "type": "string"
+        },
+        "path": {
+          "description": "Directory with the HF-format export.",
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "license": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Base license; read from the export when null.",
+          "title": "License"
+        },
+        "params": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Parameter count hint for `plan`.",
+          "title": "Params"
+        }
+      },
+      "required": [
+        "source",
+        "path"
+      ],
+      "title": "SnekBase",
+      "type": "object"
+    },
+    "SshTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "ssh",
+          "title": "Kind",
+          "type": "string"
+        },
+        "host": {
+          "minLength": 1,
+          "title": "Host",
+          "type": "string"
+        },
+        "user": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "User"
+        },
+        "port": {
+          "default": 22,
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Port",
+          "type": "integer"
+        },
+        "workdir": {
+          "default": "~/snek-tune",
+          "minLength": 1,
+          "title": "Workdir",
+          "type": "string"
+        },
+        "python": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Python or uv command on the remote host.",
+          "title": "Python"
+        }
+      },
+      "required": [
+        "kind",
+        "host"
+      ],
+      "title": "SshTarget",
+      "type": "object"
+    },
+    "Train": {
+      "additionalProperties": false,
+      "properties": {
+        "lr": {
+          "default": 0.0002,
+          "exclusiveMinimum": 0,
+          "title": "Lr",
+          "type": "number"
+        },
+        "epochs": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Epochs",
+          "type": "number"
+        },
+        "max_steps": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Caps optimizer steps; wins over epochs.",
+          "title": "Max Steps"
+        },
+        "seq_len": {
+          "default": 2048,
+          "minimum": 8,
+          "title": "Seq Len",
+          "type": "integer"
+        },
+        "batch_tokens": {
+          "default": 32768,
+          "description": "Tokens per optimizer step (seq_len x sequences).",
+          "minimum": 8,
+          "title": "Batch Tokens",
+          "type": "integer"
+        },
+        "micro_batch": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sequences per forward pass; auto when null.",
+          "title": "Micro Batch"
+        },
+        "warmup": {
+          "default": 0.03,
+          "description": "Warmup as a fraction of total steps.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Warmup",
+          "type": "number"
+        },
+        "schedule": {
+          "default": "cosine",
+          "enum": [
+            "cosine",
+            "linear",
+            "constant"
+          ],
+          "title": "Schedule",
+          "type": "string"
+        },
+        "precision": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "fp32",
+            "bf16",
+            "fp16"
+          ],
+          "title": "Precision",
+          "type": "string"
+        },
+        "seed": {
+          "default": 1337,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "max_minutes": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Stop cleanly after this many minutes.",
+          "title": "Max Minutes"
+        },
+        "weight_decay": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Weight Decay",
+          "type": "number"
+        },
+        "grad_clip": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 1.0,
+          "title": "Grad Clip"
+        },
+        "log_every": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Log Every",
+          "type": "integer"
+        },
+        "eval_every": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Eval loss every N steps; always at the end.",
+          "title": "Eval Every"
+        },
+        "save_every": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Checkpoint every N steps.",
+          "title": "Save Every"
+        }
+      },
+      "title": "Train",
+      "type": "object"
+    },
+    "TrainFile": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Chat JSONL file: one {\"messages\": [...]} object per line.",
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "weight": {
+          "default": 1.0,
+          "description": "Sampling weight; 2.0 repeats the file twice per epoch.",
+          "exclusiveMinimum": 0,
+          "title": "Weight",
+          "type": "number"
+        },
+        "license": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Dataset license, recorded in the model card.",
+          "title": "License"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "TrainFile",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "description": "Contract version; 1.",
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "name": {
+      "description": "snek-<domain>-<base>-<version>",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "title": "Name",
+      "type": "string"
+    },
+    "base": {
+      "discriminator": {
+        "mapping": {
+          "hf": "#/$defs/HfBase",
+          "snek": "#/$defs/SnekBase"
+        },
+        "propertyName": "source"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/HfBase"
+        },
+        {
+          "$ref": "#/$defs/SnekBase"
+        }
+      ],
+      "title": "Base"
+    },
+    "method": {
+      "$ref": "#/$defs/Method"
+    },
+    "data": {
+      "$ref": "#/$defs/Data"
+    },
+    "train": {
+      "$ref": "#/$defs/Train"
+    },
+    "target": {
+      "discriminator": {
+        "mapping": {
+          "local": "#/$defs/LocalTarget",
+          "modal": "#/$defs/ModalTarget",
+          "runpod": "#/$defs/RunpodTarget",
+          "ssh": "#/$defs/SshTarget"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LocalTarget"
+        },
+        {
+          "$ref": "#/$defs/SshTarget"
+        },
+        {
+          "$ref": "#/$defs/ModalTarget"
+        },
+        {
+          "$ref": "#/$defs/RunpodTarget"
+        }
+      ],
+      "title": "Target"
+    },
+    "output": {
+      "$ref": "#/$defs/Output"
+    },
+    "evals": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evals",
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "base",
+    "data"
+  ],
+  "type": "object"
+}

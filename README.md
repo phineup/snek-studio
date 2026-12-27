@@ -8,3 +8,14 @@
 
 Desktop app (Tauri 2, Rust + React/TypeScript) that builds, launches, watches and compares
 fine-tuning jobs on this machine and on remote GPUs (SSH, Modal, RunPod).
+
+## Development (Phineup only)
+
+- `npm install`
+- `npm run tauri:dev:fake` runs the app against `fixtures/fake-snek-tune`, which replays
+  `fixtures/events/*.jsonl`. `npm run tauri:dev` uses `snek-tune` from `PATH`, or the program set in
+  Settings.
+- Tests: `npm test`, `npm run typecheck`, `cd src-tauri && cargo test`. With
+  `SNEK_TUNE_REAL=<path to snek-tune>` the Rust tests also run the real `validate` and `plan`.
+- The job and event schemas in `src/schema/` are copies of `snek-tune/schemas/`; refresh them by
+  copying.
