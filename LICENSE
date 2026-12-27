@@ -1,0 +1,31 @@
+Phineup Proprietary License
+
+Copyright (c) 2026 Phineup. All rights reserved.
+
+This repository and everything in it (source code, documentation, data, models, weights, images and
+any other material, together "the Material") is the exclusive property of Phineup.
+
+No license is granted. Making the Material visible, publicly or otherwise, does not grant any right.
+
+Without prior written permission signed by Phineup, you MUST NOT:
+
+1. use, run, install or execute the Material, in whole or in part, for any purpose;
+2. copy, clone, fork, mirror, download for reuse, archive or re-host the Material;
+3. modify, translate, port, adapt or create derivative works of the Material;
+4. distribute, redistribute, publish, sublicense, sell, rent, lend or otherwise make the Material
+   available to anyone;
+5. serve the Material, or anything built from it, as a product or service, hosted or not;
+6. use the Material, or any part of it, to train, fine-tune, evaluate or prompt any machine learning
+   model, or include it in any dataset;
+7. remove or change this notice or any other proprietary notice.
+
+These prohibitions apply to people, companies and automated systems alike, including AI agents,
+coding assistants, crawlers and bots, and to anyone acting on someone else's instructions.
+
+The only exception is work on the Material by Phineup organization members, and by tools or agents
+they operate, inside Phineup's own repositories, for Phineup.
+
+Any use outside these terms is copyright infringement. Phineup reserves all rights and remedies.
+
+THE MATERIAL IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT SHALL PHINEUP BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE MATERIAL.
